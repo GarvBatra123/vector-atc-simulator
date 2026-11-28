@@ -4,7 +4,7 @@ export interface Recording {
   cancel(): void;
 }
 
-let activePlaybackCancel: (() => void) | null = null;
+
 
 function toBase64(bytes: ArrayBuffer): string {
   const chunkSize = 0x8000;
@@ -175,198 +175,145 @@ function addSquelch(context: AudioContext, destination: AudioNode): void {
   source.start();
 }
 
-async function playRadioAudio(player: HTMLAudioElement): Promise<void> {
-  activeRadioPlayer = player;
-  radioAudioStarted = true;
-  const Context = window.AudioContext;
-  if (!Context) {
-    await new Promise<void>((resolve, reject) => {
-      let done = false;
-      const finish = (error?: Error) => {
-        if (done) return;
-        done = true;
-        player.removeEventListener('ended', onEnded);
-        player.removeEventListener('error', onError);
-        activePlaybackCancel = null;
-        if (error) reject(error); else resolve();
-      };
-      const onEnded = () => finish();
-      const onError = () => finish(new Error('Audio playback failed'));
-      activePlaybackCancel = () => {
-        player.pause(); player.currentTime = 0; player.removeAttribute('src'); player.load();
-        finish();
-      };
-      player.addEventListener('ended', onEnded, { once: true });
-      player.addEventListener('error', onError, { once: true });
-      void player.play().catch(onError);
-    });
-    return;
-  }
+type Item = {
+  text: string; voice?: string; readback: boolean; silent: boolean; onStart?: () => void;
+  audio?: ReturnType<NonNullable<Window['vectorBridge']>['speak']>;
+  resolve: (played: boolean) => void;
+};
+const radioQueue: Item[] = [];
+let active: { item: Item; controller: AbortController } | null = null;
+let suppressed = false;
 
-  const context = new Context();
+function publish(item: Item): void {
+  const notify = item.onStart;
+  item.onStart = undefined;
+  notify?.();
+}
+
+async function playRadioAudio(player: HTMLAudioElement, item: Item, signal: AbortSignal): Promise<void> {
+  const context = window.AudioContext ? new window.AudioContext() : null;
   try {
-    if (context.state === 'suspended') await context.resume();
-    if (context.state !== 'running') throw new Error('Audio context is not available.');
-    const source = context.createMediaElementSource(player);
-    const highPass = context.createBiquadFilter();
-    const lowPass = context.createBiquadFilter();
-    const compressor = context.createDynamicsCompressor();
-    highPass.type = 'highpass'; highPass.frequency.value = 280; highPass.Q.value = 0.7;
-    lowPass.type = 'lowpass'; lowPass.frequency.value = 3400; lowPass.Q.value = 0.65;
-    compressor.threshold.value = -22; compressor.knee.value = 12; compressor.ratio.value = 3;
-    source.connect(highPass).connect(lowPass).connect(compressor).connect(context.destination);
-    addSquelch(context, context.destination);
+    if (context) {
+      if (context.state === 'suspended') await context.resume();
+      if (signal.aborted) return;
+      if (context.state !== 'running') throw new Error('Audio context unavailable.');
+      const source = context.createMediaElementSource(player);
+      const highPass = context.createBiquadFilter();
+      const lowPass = context.createBiquadFilter();
+      const compressor = context.createDynamicsCompressor();
+      highPass.type = 'highpass'; highPass.frequency.value = 280; highPass.Q.value = 0.7;
+      lowPass.type = 'lowpass'; lowPass.frequency.value = 3400; lowPass.Q.value = 0.65;
+      compressor.threshold.value = -22; compressor.knee.value = 12; compressor.ratio.value = 3;
+      source.connect(highPass).connect(lowPass).connect(compressor).connect(context.destination);
+      addSquelch(context, context.destination);
+    }
+    if (signal.aborted) return;
     await new Promise<void>((resolve, reject) => {
-      let done = false;
       const finish = (error?: Error) => {
-        if (done) return;
-        done = true;
-        player.removeEventListener('ended', onEnded);
-        player.removeEventListener('error', onError);
-        activePlaybackCancel = null;
-        if (context.state !== 'closed') void context.close();
+        player.removeEventListener('playing', started);
+        player.removeEventListener('ended', ended);
+        player.removeEventListener('error', failed);
+        signal.removeEventListener('abort', interrupted);
         if (error) reject(error); else resolve();
       };
-      const onEnded = () => {
-        addSquelch(context, context.destination);
-        finish();
-      };
-      const onError = () => finish(new Error('Audio playback failed'));
-      activePlaybackCancel = () => {
-        player.pause(); player.currentTime = 0; player.removeAttribute('src'); player.load();
-        finish();
-      };
-      player.addEventListener('ended', onEnded, { once: true });
-      player.addEventListener('error', onError, { once: true });
-      void player.play().catch(onError);
+      const started = () => { if (!signal.aborted) publish(item); };
+      const ended = () => { if (context) addSquelch(context, context.destination); finish(); };
+      const failed = () => finish(new Error('Audio playback failed'));
+      const interrupted = () => { player.pause(); finish(); };
+      player.addEventListener('playing', started, { once: true });
+      player.addEventListener('ended', ended, { once: true });
+      player.addEventListener('error', failed, { once: true });
+      signal.addEventListener('abort', interrupted, { once: true });
+      void player.play().catch(failed);
     });
-  } catch (error) {
-    if (context.state !== 'closed') await context.close().catch(() => undefined);
-    throw error;
+  } finally {
+    player.pause();
+    if (context && context.state !== 'closed') await context.close().catch(() => undefined);
   }
 }
 
-type QueuedTransmission = { readback: boolean; text: string; voice?: string; resolve: (played: boolean) => void };
-const radioQueue: QueuedTransmission[] = [];
-let drainingRadio = false;
-let radioSuppressed = false;
-let activeRadioPlayer: HTMLAudioElement | null = null;
-let radioAudioStarted = false;
-let resumeSuppression: (() => void) | null = null;
-let radioPlaybackGeneration = 0;
-
-/** Cancel current playback and discard queued transmissions (used at PTT start). */
-export function cancelRadioPlayback(): void {
-  radioPlaybackGeneration += 1;
-  activePlaybackCancel?.();
-  activePlaybackCancel = null;
-  activeRadioPlayer?.pause();
-  activeRadioPlayer?.removeAttribute('src');
-  activeRadioPlayer?.load();
-  activeRadioPlayer = null;
-  radioAudioStarted = false;
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  for (const item of radioQueue.splice(0)) item.resolve(false);
-  resumeSuppression?.();
-  resumeSuppression = null;
-}
-
-/** Hold queued pilot audio while the controller is recording or transmitting. */
-export function setRadioSuppressed(suppressed: boolean): void {
-  radioSuppressed = suppressed;
-  if (suppressed) {
-    activeRadioPlayer?.pause();
-    if ('speechSynthesis' in window) window.speechSynthesis.pause();
-    return;
-  }
-  // If synthesis has not reached playback yet, the drain loop will start it
-  // after the suppression gate opens. Avoid racing its own player.play() call.
-  if (activeRadioPlayer && radioAudioStarted) activeRadioPlayer.play().catch(() => undefined);
-  if ('speechSynthesis' in window) window.speechSynthesis.resume();
-  resumeSuppression?.();
-  resumeSuppression = null;
-  void drainRadioQueue();
-}
-
-async function waitUntilRadioAvailable(generation: number): Promise<void> {
-  while (radioSuppressed && generation === radioPlaybackGeneration) await new Promise<void>(resolve => { resumeSuppression = resolve; });
-}
-
-async function playTransmission(text: string, voice?: string): Promise<boolean> {
-  const generation = radioPlaybackGeneration;
+async function playTransmission(item: Item, signal: AbortSignal): Promise<boolean> {
+  if (item.silent) return false;
   if (window.vectorBridge) {
     try {
-      const audio = await window.vectorBridge.speak(text, voice);
-      if (generation !== radioPlaybackGeneration) return false;
+      item.audio ??= window.vectorBridge.speak(item.text, item.voice);
+      const audio = await item.audio;
+      if (signal.aborted) return false;
       if (audio) {
-        const player = new Audio(`data:${audio.mimeType};base64,${audio.audioBase64}`);
-        activeRadioPlayer = player;
-        await waitUntilRadioAvailable(generation);
-        if (generation !== radioPlaybackGeneration) return false;
-        await playRadioAudio(player);
-        activeRadioPlayer = null;
-        return true;
+        await playRadioAudio(new Audio(`data:${audio.mimeType};base64,${audio.audioBase64}`), item, signal);
+        return !signal.aborted;
       }
-    } catch {
-      activeRadioPlayer = null;
-      radioAudioStarted = false;
-      // Keep transcript usable even if provider playback fails.
-    }
+    } catch { /* Try the local voice if provider playback fails. */ }
   }
-  if (!('speechSynthesis' in window)) return false;
-  return new Promise((resolve) => {
-    const utterance = new SpeechSynthesisUtterance(text);
-    if (voice) {
-      const matchedVoice = window.speechSynthesis.getVoices().find(item => item.name === voice || item.voiceURI === voice);
-      if (matchedVoice) utterance.voice = matchedVoice;
+  if (signal.aborted || !('speechSynthesis' in window)) return false;
+  return new Promise(resolve => {
+    const utterance = new SpeechSynthesisUtterance(item.text);
+    if (item.voice) {
+      const voice = window.speechSynthesis.getVoices().find(v => v.name === item.voice || v.voiceURI === item.voice);
+      if (voice) utterance.voice = voice;
     }
     utterance.rate = 0.92;
-    utterance.pitch = 1;
-    let done = false;
     const finish = (played: boolean) => {
-      if (done) return;
-      done = true;
-      activePlaybackCancel = null;
+      signal.removeEventListener('abort', interrupted);
       resolve(played);
     };
+    const interrupted = () => { window.speechSynthesis.cancel(); finish(false); };
+    utterance.onstart = () => { if (!signal.aborted) publish(item); };
     utterance.onend = () => finish(true);
     utterance.onerror = () => finish(false);
-    activePlaybackCancel = () => { window.speechSynthesis.cancel(); finish(false); };
-    void waitUntilRadioAvailable(generation).then(() => {
-      if (generation !== radioPlaybackGeneration) finish(false);
-      else window.speechSynthesis.speak(utterance);
-    });
+    signal.addEventListener('abort', interrupted, { once: true });
+    window.speechSynthesis.speak(utterance);
   });
 }
 
-async function drainRadioQueue(): Promise<void> {
-  if (drainingRadio) return;
-  drainingRadio = true;
-  try {
-    while (radioQueue.length) {
-      await waitUntilRadioAvailable(radioPlaybackGeneration);
-      const item = radioQueue.shift()!;
-      let played = false;
-      try { played = await playTransmission(item.text, item.voice); }
-      catch { played = false; }
-      finally { activeRadioPlayer = null; radioAudioStarted = false; item.resolve(played); }
-    }
-  } finally {
-    drainingRadio = false;
-    if (radioQueue.length && !radioSuppressed) void drainRadioQueue();
+function drainRadioQueue(): void {
+  if (active || suppressed || !radioQueue.length) return;
+  const item = radioQueue.shift()!;
+  const controller = new AbortController();
+  active = { item, controller };
+  void playTransmission(item, controller.signal).catch(() => false).then(played => {
+    if (controller.signal.aborted) return;
+    publish(item); // Deliver muted and unplayable calls in their reserved log slot.
+    item.resolve(played);
+    active = null;
+    drainRadioQueue();
+  });
+}
+
+export function cancelRadioPlayback(): void {
+  if (active) {
+    active.controller.abort();
+    active.item.resolve(false);
+    active = null;
   }
+  for (const item of radioQueue.splice(0)) item.resolve(false);
+  suppressed = false;
 }
 
-/** Enqueue and play one pilot transmission. Resolves only after it ends. */
-export function speakRadio(text: string, voice?: string, readback = false): Promise<boolean> {
+export function setRadioSuppressed(hold: boolean): void {
+  suppressed = hold;
+  if (hold && active) {
+    const { item, controller } = active;
+    controller.abort();
+    active = null;
+    // Preserve this call and its cached audio. Readbacks retain first use of the channel.
+    const firstRoutine = radioQueue.findIndex(next => !next.readback);
+    if (item.readback) radioQueue.unshift(item);
+    else radioQueue.splice(firstRoutine < 0 ? radioQueue.length : firstRoutine, 0, item);
+  }
+  if (!hold) drainRadioQueue();
+}
+
+export function speakRadio(text: string, voice?: string, readback = false, onStart?: () => void, silent = false): Promise<boolean> {
   return new Promise(resolve => {
-    const nextRoutine = readback ? radioQueue.findIndex(item => !item.readback) : -1;
-    const item = { text, voice, resolve, readback };
-    if (nextRoutine < 0) radioQueue.push(item);
-    else radioQueue.splice(nextRoutine, 0, item);
-    void drainRadioQueue();
+    const firstRoutine = readback ? radioQueue.findIndex(item => !item.readback) : -1;
+    const item = { text, voice, readback, onStart, silent, resolve };
+    if (firstRoutine < 0) radioQueue.push(item);
+    else radioQueue.splice(firstRoutine, 0, item);
+    drainRadioQueue();
   });
 }
+
 
 export async function getVoiceProviderStatus() {
   if (window.vectorBridge) {

@@ -3,7 +3,7 @@ import { Activity, AlertTriangle, ArrowDown, ArrowUp, AudioLines, Check, Chevron
 import { SimulationEngine } from '../engine/SimulationEngine';
 import { interpretCommand } from '../agents/commandInterpreter';
 import { DemoPilotAdapter, requestLabel, requestOptions, checkInOptions } from '../agents/pilotAdapter';
-import { beginRecording, getVoiceProviderStatus, setRadioSuppressed, speakRadio, transcribeAudio, type Recording } from '../audio/voice';
+import { beginRecording, cancelRadioPlayback, getVoiceProviderStatus, setRadioSuppressed, speakRadio, transcribeAudio, type Recording } from '../audio/voice';
 import { toAviationReadout } from '../audio/phraseology';
 import type { Aircraft, CommandAction, Debrief, PerformanceEvaluation, PilotContext, RadioMessage, SimEvent, SimSnapshot, SimulationDifficulty } from '../shared/contracts';
 import { approachScenario } from '../scenarios/approach';
@@ -45,6 +45,30 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const recordingRef = useRef<Recording | null>(null);
   const radioHoldRef = useRef(false);
+  const radioSession = useRef(0);
+  const [controllerBusy, setControllerBusy] = useState(false);
+  const micStarting = useRef(false);
+  const releaseRequested = useRef(false);
+  const resetRadio = () => {
+    radioSession.current++;
+    recordingRef.current?.cancel();
+    recordingRef.current = null;
+    micStarting.current = false;
+    releaseRequested.current = false;
+    setMicState('idle');
+    cancelRadioPlayback();
+    releaseController();
+  };
+  const reserveController = () => {
+    radioHoldRef.current = true;
+    setControllerBusy(true);
+    setRadioSuppressed(true);
+  };
+  const releaseController = () => {
+    radioHoldRef.current = false;
+    setControllerBusy(false);
+    setRadioSuppressed(false);
+  };
   const communicationsRef = useRef<RadioMessage[]>([]);
   const seenEvents = useRef(new Set<string>());
   const trackHistory = useRef(new Map<string, { x: number; y: number }[]>());
@@ -57,21 +81,29 @@ export default function App() {
 
   const addRadio = (message: Omit<RadioMessage, 'id' | 'audioState'>, voice?: string, readback = false) => {
     const row: RadioMessage = { ...message, text: toAviationReadout(message.text), id: `radio-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, audioState: 'none' };
-    communicationsRef.current = [...communicationsRef.current.slice(-30), row];
-    setRadio(previous => [...previous.slice(-30), row]);
-    if (message.direction === 'inbound' && voiceEnabled) void speakRadio(row.text, voice, readback);
+    const session = radioSession.current;
+    const log = () => {
+      if (session !== radioSession.current) return;
+      const entry = { ...row, simTimeSec: engine.getSnapshot().simTimeSec };
+      communicationsRef.current = [...communicationsRef.current.slice(-30), entry];
+      setRadio(previous => [...previous.slice(-30), entry]);
+    };
+    if (message.direction === 'inbound') return speakRadio(row.text, voice, readback, log, !voiceEnabled);
+    log();
   };
 
   const requestPilotReply = async (context: PilotContext) => {
+    const session = radioSession.current;
     if (providerStatus.inworldPilot && window.vectorBridge) {
       try { return await withTimeout(window.vectorBridge.pilotReply(context), 18000); }
       catch { /* deterministic persona fallback preserves the scenario */ }
     }
-    if (context.radioOptions) setFeedback({ kind: 'info', text: context.aircraft.callsign + ': using local pilot wording.' });
+    if (context.radioOptions && session === radioSession.current) setFeedback({ kind: 'info', text: context.aircraft.callsign + ': using local pilot wording.' });
     return pilots.reply(context);
   };
 
   const startScenario = () => {
+    resetRadio();
     const previousSeed = Number(localStorage.getItem('vector-request-seed') ?? Math.floor(Math.random() * 65536));
     const seed = Number.isFinite(previousSeed) ? previousSeed + 1 : 1;
     localStorage.setItem('vector-request-seed', String(seed));
@@ -86,6 +118,7 @@ export default function App() {
 
   useEffect(() => {
     if (screen !== 'live' || simMode !== 'live') return;
+    const session = radioSession.current;
     let last = performance.now();
     let frame = 0;
     const update = (now: number) => {
@@ -100,14 +133,14 @@ export default function App() {
             const aircraft = next.aircraft.find(a => a.id === event.aircraftId);
             if (aircraft) {
               const context: PilotContext = { aircraft, radioOptions: checkInOptions(aircraft), scenarioFacts: [], objective: 'Initial contact', lastControllerMessage: '' };
-              void requestPilotReply(context).then(reply => addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined));
+              void requestPilotReply(context).then(reply => { if (session === radioSession.current) void addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined); });
             }
           }
           if (event.type === 'pilot-request' && event.aircraftId) {
             const aircraft = next.aircraft.find(a => a.id === event.aircraftId);
             if (aircraft) {
               const context: PilotContext = { aircraft, radioOptions: requestOptions(aircraft.callsign, String(event.data?.requestId)), scenarioFacts: [], objective: 'Pilot request', lastControllerMessage: '' };
-              void requestPilotReply(context).then(reply => addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined));
+              void requestPilotReply(context).then(reply => { if (session === radioSession.current) void addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined); });
             }
           }
           if (event.type === 'scenario-finished') completeScenario();
@@ -184,10 +217,10 @@ export default function App() {
     context.fillText('40 NM', 25, 18); context.fillText('SECTOR 01', 25, h - 12);
   }, [snapshot, screen]);
 
-  const sendCommand = async (raw = command) => {
-    if (!raw.trim() || !snapshot.running) return;
-    radioHoldRef.current = true;
-    setRadioSuppressed(true);
+  const sendCommand = async (raw = command, fromMic = false) => {
+    if (!raw.trim() || !engine.getSnapshot().running || (radioHoldRef.current && !fromMic)) return;
+    const session = radioSession.current;
+    reserveController();
     try {
       const current = engine.getSnapshot();
       const candidate = interpretCommand(raw, current);
@@ -241,10 +274,13 @@ export default function App() {
         const acceptedReadback = accepted.length === 1 && accepted[0].type === 'request-clarification'
           ? instructions : instructions + ', ' + aircraft.callsign + '.';
         const reply = await requestPilotReply({ aircraft, acceptedReadback, scenarioFacts: [], objective: 'Read back the accepted clearance.', lastControllerMessage: raw.trim() });
+        if (session !== radioSession.current) return;
         if (reply.provider !== 'inworld') setFeedback({ kind: 'info', text: 'Using local readback wording. ' + acceptedReadback });
-        addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId, direction: 'inbound', text: reply.provider === 'inworld' ? reply.text : acceptedReadback }, reply.voice, true);
+        const playback = addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId, direction: 'inbound', text: reply.provider === 'inworld' ? reply.text : acceptedReadback }, reply.voice, true);
+        setRadioSuppressed(false);
+        await playback;
       }
-    } finally { radioHoldRef.current = false; setRadioSuppressed(false); }
+    } finally { if (session === radioSession.current) releaseController(); }
   };
 
   const togglePause = () => {
@@ -280,46 +316,66 @@ export default function App() {
   };
 
   const completeScenario = () => {
+    resetRadio();
     const report = engine.finish();
     setDebrief(report); setSnapshot(engine.getSnapshot()); setEvents(engine.getEvents()); setScreen('debrief');
     if (!evaluationStarted.current) { evaluationStarted.current = true; void evaluateDebrief(report); }
   };
   const finish = () => completeScenario();
   const startMic = async () => {
-    if (recordingRef.current || micState === 'processing') return;
+    if (radioHoldRef.current || !engine.getSnapshot().running) return;
     if (!providerStatus.openaiTranscription || !window.vectorBridge) {
       setMicState('unavailable'); setFeedback({ kind: 'info', text: 'OpenAI speech recognition is not configured. Type your command instead.' }); return;
     }
-    radioHoldRef.current = true; setRadioSuppressed(true);
-    try { recordingRef.current = await beginRecording(selectedMicId || undefined, setMicState, setCommand); setMicState('recording'); }
-    catch (error) {
-      if (selectedMicId) { setSelectedMicId(''); localStorage.removeItem('vector-mic-device'); try { recordingRef.current = await beginRecording(undefined, setMicState, setCommand); setMicState('recording'); setFeedback({ kind: 'info', text: 'Selected microphone unavailable. Using the system default input.' }); return; } catch { /* present the normal permission or device error below */ } }
-      radioHoldRef.current = false; setRadioSuppressed(false);
+    const session = radioSession.current;
+    reserveController();
+    micStarting.current = true;
+    releaseRequested.current = false;
+    try {
+      let recording: Recording;
+      try { recording = await beginRecording(selectedMicId || undefined, setMicState, setCommand); }
+      catch (error) {
+        if (!selectedMicId || session !== radioSession.current) throw error;
+        setSelectedMicId(''); localStorage.removeItem('vector-mic-device');
+        recording = await beginRecording(undefined, setMicState, setCommand);
+      }
+      if (session !== radioSession.current) { recording.cancel(); return; }
+      recordingRef.current = recording;
+      micStarting.current = false;
+      setMicState('recording');
+      if (releaseRequested.current) void stopMic();
+    } catch (error) {
+      if (session !== radioSession.current) return;
+      micStarting.current = false;
+      releaseController();
       setMicState('unavailable'); setFeedback({ kind: 'info', text: error instanceof Error ? error.message : 'Microphone unavailable. Type your command instead.' });
     }
   };
   const stopMic = async () => {
     const recording = recordingRef.current;
-    if (!recording) return;
+    if (!recording) { if (micStarting.current) releaseRequested.current = true; return; }
+    const session = radioSession.current;
     recordingRef.current = null;
     if (performance.now() - recording.startedAt < 700) {
       recording.cancel(); setMicState('idle');
-      radioHoldRef.current = false; setRadioSuppressed(false);
+      releaseController();
       setFeedback({ kind: 'info', text: 'Hold to talk for about one second, speak clearly, then release. You can also type the command.' }); return;
     }
     setMicState('processing');
     try {
       const audio = await recording.stop();
       const transcript = audio.transcript || await transcribeAudio(audio.audioBase64, audio.mimeType);
+      if (session !== radioSession.current) return;
       setCommand(transcript); setMicState('idle'); setFeedback({ kind: 'info', text: 'Sending recognized command.' });
-      await sendCommand(transcript);
+      await sendCommand(transcript, true);
     }
     catch (error) {
+      if (session !== radioSession.current) return;
       const detail = error instanceof Error ? error.message : '';
       const empty = /empty transcript|no speech was recognized/i.test(detail);
       setMicState('idle');
       setFeedback({ kind: 'info', text: empty ? 'No speech was recognized. Hold for about one second, speak clearly into the microphone, then release. Type the command if it happens again.' : 'Speech recognition failed. Check microphone permission and try again, or type the command.' });
-    } finally { radioHoldRef.current = false; setRadioSuppressed(false); }
+    } finally { if (session === radioSession.current) releaseController(); }
   };
 
   useEffect(() => {
@@ -330,11 +386,11 @@ export default function App() {
       event.preventDefault(); void startMic();
     };
     const keyUp = (event: KeyboardEvent) => {
-      if (event.code === 'Space' && recordingRef.current) { event.preventDefault(); void stopMic(); }
+      if (event.code === 'Space' && (recordingRef.current || micStarting.current)) { event.preventDefault(); void stopMic(); }
     };
     window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp);
     return () => { window.removeEventListener('keydown', keyDown); window.removeEventListener('keyup', keyUp); };
-  }, [screen]);
+  }, [screen, providerStatus, voiceEnabled, selectedMicId]);
 
   return <div className="vector-shell">
     <header className="topbar">
@@ -350,7 +406,7 @@ export default function App() {
       <div className="sim-topline"><div><span className="eyebrow">Live exercise</span><h2>Approach Sector <span>01</span></h2></div><div className="session-stats"><div className="stat"><span className="stat-label">Traffic</span><b>{String(snapshot.aircraft.length).padStart(2,'0')}</b></div><div className="stat"><span className="stat-label">Pending</span><b className={snapshot.aircraft.some(a=>a.pendingRequest)?'warning-text':''}>{String(snapshot.aircraft.filter(a=>a.pendingRequest).length).padStart(2,'0')}</b></div><div className="stat"><span className="stat-label">Workload</span><b className={`workload-${snapshot.workload}`}>{snapshot.workload[0].toUpperCase()+snapshot.workload.slice(1)}</b></div></div><div className="sim-controls"><button className="subtle-button" onClick={togglePause}>{simMode === 'live' ? <Pause size={14}/> : <Play size={14}/>} {simMode === 'live' ? 'Pause' : 'Resume'}</button><button className="end-button" onClick={finish}>End session</button></div></div>
       <div className="sim-columns"><section className="radar-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Sector display</span><h3><span className="live-led"/> Radar scope <span className="scope-mode">North · 40 NM</span></h3></div><div className="panel-tools"><span>Sector 01</span><button className="tiny-icon"><SlidersHorizontal size={14}/></button></div></div><div className="radar-wrap"><canvas ref={canvasRef}/><div className="radar-side-tag">N ↑</div></div><div className="radar-footer"><span><i className="legend-track"/> Active track</span><span><i className="legend-request"/> Request pending</span><span className="radar-simtime"><Clock3 size={12}/> {elapsed}</span></div></section>
       <section className="traffic-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Traffic</span><h3>Flight strips <span className="count-badge">{snapshot.aircraft.length}</span></h3></div><button className="tiny-icon"><ArrowUp size={14}/></button></div><div className="strip-list">{snapshot.aircraft.map((aircraft, index) => <button key={aircraft.id} className={`flight-strip ${selected?.id===aircraft.id?'selected':''} ${aircraft.pendingRequest?'has-request':''}`} onClick={() => {engine.selectAircraft(aircraft.id); setSnapshot(engine.getSnapshot());}}><div className="strip-accent"/><div className="strip-main"><div className="strip-row"><b>{aircraft.callsign}</b><span className={`strip-status status-${aircraft.status}`}>{aircraft.status[0].toUpperCase()+aircraft.status.slice(1)}</span></div><div className="strip-data"><span>HDG <b>{pad3(aircraft.headingDeg)}</b></span><span>ALT <b>{Math.round(aircraft.altitudeFt/100).toString().padStart(3,'0')}</b></span><span>SPD <b>{Math.round(aircraft.speedKt)}</b></span></div><div className="strip-target"><span>Target</span><b>{pad3(aircraft.targetHeadingDeg)}° <i>·</i> {Math.round(aircraft.targetAltitudeFt/100)} <i>·</i> {Math.round(aircraft.targetSpeedKt)} kt</b></div>{aircraft.pendingRequest&&<div className="request-chip"><AlertTriangle size={11}/> {requestLabel(aircraft.pendingRequest)}</div>}</div><span className="strip-index">0{index+1}</span></button>)}</div><div className="selected-card"><span className="panel-kicker">Selected aircraft</span>{selected?<><div className="selected-callsign">{selected.callsign}<span> {selected.id.toUpperCase()}</span></div><div className="selected-detail"><span><Compass size={12}/> {pad3(selected.headingDeg)}°</span><span><ArrowDown size={12}/> {Math.round(selected.altitudeFt).toLocaleString()} ft</span><span><Activity size={12}/> {Math.round(selected.speedKt)} kt</span></div></>:<div className="empty-hint">Select a flight strip to inspect.</div>}</div></section>
-      <section className="radio-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Radio frequency</span><h3><AudioLines size={17}/> Communications</h3></div><div className="connection-state">Inworld pilots {providerStatus.inworldPilot ? 'configured' : 'not configured'} · voice {providerStatus.inworldTts ? 'configured' : 'not configured'}</div></div><div className="radio-feed">{radio.length===0?<div className="empty-radio"><Radio size={22}/><span>Radio traffic will appear here.</span></div>:radio.slice(-4).map(row=><div key={row.id} className={`radio-row ${row.direction}`}><div className="radio-timestamp">{fmtTime(row.simTimeSec)}</div><div className="radio-message"><div className="radio-speaker"><span>{row.direction==='inbound'?'IN':'OUT'}</span>{row.speaker}</div><p>{row.text}</p></div><div className="radio-kind">{row.direction==='inbound'?'PILOT':'YOU'}</div></div>)}</div><div className="radio-composer"><div className="composer-hint"><span>PTT shows live text and sends on release · typed commands use Transmit</span><span>{providerStatus.openaiTranscription ? 'OpenAI speech configured' : 'Speech not configured · type instead'}</span></div><form className="command-form" onSubmit={e=>{e.preventDefault(); void sendCommand();}}><button type="button" disabled={!providerStatus.openaiTranscription || micState==='processing'} className={`mic-button ${micState==='recording'?'recording':''}`} onMouseDown={startMic} onMouseUp={stopMic} onMouseLeave={stopMic} onTouchStart={startMic} onTouchEnd={stopMic} title={providerStatus.openaiTranscription ? 'OpenAI speech configured' : 'OpenAI speech is not configured'}><Mic size={17}/><span>{micState==='recording'?'Recording':micState==='processing'?'Processing':micState==='unavailable'?'Mic unavailable':providerStatus.openaiTranscription?'Push to talk':'Speech unavailable'}</span></button><input value={command} onChange={e=>setCommand(e.target.value)} placeholder="Type a clearance, e.g. NVA218 descend to 4,000 feet" aria-label="Radio command"/><button type="submit" className="send-button" aria-label="Send command"><Send size={16}/><span>Transmit</span></button></form><div className="supported-commands">Quick clearance: <button onClick={()=>setCommand(`${selected?.callsign??'NVA218'} heading 180`)}>Heading</button><button onClick={()=>setCommand(`${selected?.callsign??'NVA218'} descend and maintain 4000 feet`)}>Altitude</button><button onClick={()=>setCommand(`${selected?.callsign??'SKY604'} acknowledge`)}>Acknowledge</button></div>{feedback&&<div className={`feedback feedback-${feedback.kind}`}><span>{feedback.kind==='good'?<Check size={13}/>:feedback.kind==='bad'?<X size={13}/>:<CircleHelp size={13}/>}</span>{feedback.text}<button onClick={()=>setFeedback(null)}><X size={12}/></button></div>}</div></section>
+      <section className="radio-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Radio frequency</span><h3><AudioLines size={17}/> Communications</h3></div><div className="connection-state">Inworld pilots {providerStatus.inworldPilot ? 'configured' : 'not configured'} · voice {providerStatus.inworldTts ? 'configured' : 'not configured'}</div></div><div className="radio-feed">{radio.length===0?<div className="empty-radio"><Radio size={22}/><span>Radio traffic will appear here.</span></div>:radio.slice(-4).map(row=><div key={row.id} className={`radio-row ${row.direction}`}><div className="radio-timestamp">{fmtTime(row.simTimeSec)}</div><div className="radio-message"><div className="radio-speaker"><span>{row.direction==='inbound'?'IN':'OUT'}</span>{row.speaker}</div><p>{row.text}</p></div><div className="radio-kind">{row.direction==='inbound'?'PILOT':'YOU'}</div></div>)}</div><div className="radio-composer"><div className="composer-hint"><span>PTT shows live text and sends on release · typed commands use Transmit</span><span>{providerStatus.openaiTranscription ? 'OpenAI speech configured' : 'Speech not configured · type instead'}</span></div><form className="command-form" onSubmit={e=>{e.preventDefault(); void sendCommand();}}><button type="button" disabled={!providerStatus.openaiTranscription || (controllerBusy && !micStarting.current && micState!=='recording')} className={`mic-button ${micState==='recording'?'recording':''}`} onMouseDown={startMic} onMouseUp={stopMic} onMouseLeave={stopMic} onTouchStart={startMic} onTouchEnd={stopMic} title={providerStatus.openaiTranscription ? 'OpenAI speech configured' : 'OpenAI speech is not configured'}><Mic size={17}/><span>{micState==='recording'?'Recording':micState==='processing'?'Processing':micState==='unavailable'?'Mic unavailable':providerStatus.openaiTranscription?'Push to talk':'Speech unavailable'}</span></button><input value={command} onChange={e=>setCommand(e.target.value)} placeholder="Type a clearance, e.g. NVA218 descend to 4,000 feet" aria-label="Radio command"/><button type="submit" className="send-button" disabled={controllerBusy} aria-label="Send command"><Send size={16}/><span>Transmit</span></button></form><div className="supported-commands">Quick clearance: <button onClick={()=>setCommand(`${selected?.callsign??'NVA218'} heading 180`)}>Heading</button><button onClick={()=>setCommand(`${selected?.callsign??'NVA218'} descend and maintain 4000 feet`)}>Altitude</button><button onClick={()=>setCommand(`${selected?.callsign??'SKY604'} acknowledge`)}>Acknowledge</button></div>{feedback&&<div className={`feedback feedback-${feedback.kind}`}><span>{feedback.kind==='good'?<Check size={13}/>:feedback.kind==='bad'?<X size={13}/>:<CircleHelp size={13}/>}</span>{feedback.text}<button onClick={()=>setFeedback(null)}><X size={12}/></button></div>}</div></section>
       <details className="events-panel panel"><summary className="events-summary"><span><Activity size={14}/> Event timeline</span><span className="event-summary-preview">{events.length} events · {events.at(-1)?.summary ?? 'No events yet'}</span><ChevronRight size={13}/></summary><div className="event-list">{events.slice(-5).reverse().map(event=><div key={event.id} className="event-row"><span className={`event-mark event-${event.source}`}/><span className="event-time">{fmtTime(event.simTimeSec)}</span><span className="event-text">{event.summary}</span></div>)}</div></details></div>
       <div className="safety-ribbon"><Shield size={13}/> Practice exercise <span>Providers: {providerStatus.mode}</span></div>
     </main> : <main className="debrief-page" tabIndex={0} aria-label="Session debrief"><button type="button" className="subtle-button debrief-home" onClick={() => setScreen("briefing")}>← Back to home</button><div className="briefing-kicker"><span className="eyebrow-line"/> Session debrief <span className="eyebrow-line"/></div><div className="debrief-card"><div className="score-ring"><div><strong>{debrief?.score ?? snapshot.score}</strong><span>Score</span></div></div><span className="eyebrow">Approach Sector 01 · complete</span><h1>Session review</h1><p>{debrief?.summary}</p><div className="debrief-metrics"><div><b>{debrief?.handledRequests ?? 0}<small> / {debrief?.totalRequests ?? 0}</small></b><span>Requests handled</span></div><div><b>{debrief?.commandsAccepted ?? 0}</b><span>Commands accepted</span></div><div><b>{debrief?.commandsRejected ?? 0}</b><span>Commands rejected</span></div><div><b>{fmtTime(debrief?.durationSec ?? 0)}</b><span>Simulation time</span></div></div><section className="evaluation-card"><header><b>Performance review</b><span>{evaluationStatus === 'loading' ? 'OpenAI review in progress' : evaluation?.provider === 'openai' ? 'OpenAI analysis' : evaluation ? 'Local event summary' : 'Preparing review'}</span></header>{evaluationStatus === 'loading' ? <p>Reviewing the event log and radio communications. The session is already complete.</p> : evaluation ? <><p>{evaluation.summary}</p><div className="evaluation-columns"><div><b>Observed strengths</b>{evaluation.strengths.map((item,index)=><p key={`s${index}`}>{item}</p>)}</div><div><b>Points to review</b>{evaluation.improvements.map((item,index)=><p key={`i${index}`}>{item}</p>)}</div></div>{evaluation.phraseologyNotes.length>0&&<div className="evaluation-phraseology"><b>Phraseology notes</b>{evaluation.phraseologyNotes.map((item,index)=><p key={`p${index}`}>{item}</p>)}</div>}</> : null}</section><div className="debrief-events"><span className="panel-kicker">Session record · {debrief?.events.length ?? 0} events</span>{(debrief?.events ?? []).slice(-5).reverse().map(event=><div key={event.id}><span>{fmtTime(event.simTimeSec)}</span>{event.summary}</div>)}</div><button className="primary-cta" onClick={startScenario}><RotateCcw size={16}/> Run again</button></div><div className="debrief-note"><Shield size={14}/> Training metrics are illustrative and are not a validated competency assessment.</div></main>}
