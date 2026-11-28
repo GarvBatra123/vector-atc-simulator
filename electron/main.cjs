@@ -215,16 +215,18 @@ ipcMain.handle('vector:pilot-reply', async (_event, context) => {
     const line = dialogue(response).replace(/^["“]|["”]$/g, '').trim();
     return line && (!expected.length || expected.some(option => normalize(option) === normalize(line))) ? line : '';
   };
+  let responseId = result.id;
   let text = usable(result);
   if (!text && expected.length) {
     const retry = await inworldFetch('https://api.inworld.ai/v1/responses', { ...payload,
       instructions: 'Transmit the supplied radio line verbatim. Preserve all words, digits and callsign. Plain text only.',
       input: expected[0] });
     text = usable(retry);
+    responseId = retry.id;
   }
   if (!text) throw new Error('Inworld did not return a complete radio call matching the scenario facts.');
   const voice = await selectPilotVoice(aircraft);
-  return { text: text.slice(0, 600), voice, provider: 'inworld' };
+  return { text: text.slice(0, 600), voice, provider: 'inworld', responseId };
 });
 
 ipcMain.handle('vector:speak', async (_event, text, voice) => {

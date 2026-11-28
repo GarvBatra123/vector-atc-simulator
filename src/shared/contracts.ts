@@ -10,11 +10,11 @@ export type CommandAction =
  | { type:'acknowledge'|'request-clarification'|'approve-request'|'deny-request'; aircraftId:string };
 export interface CommandResult { status:'accepted'|'rejected'|'clarification-needed'; action?:CommandAction; message:string; reason?:string; }
 export interface SimEvent { id:string; simTimeSec:number; type:string; aircraftId?:string; source:'controller'|'pilot'|'scenario'|'system'; summary:string; data?:Record<string,string|number|boolean|null>; }
-export interface RadioMessage { id:string; simTimeSec:number; speaker:string; aircraftId?:string; direction:'inbound'|'outbound'; text:string; audioState:'none'|'queued'|'playing'|'done'|'failed'; }
+export interface RadioMessage { dialogueProvider?:PilotReply["provider"]; responseId?:string; fallbackReason?:string; id:string; simTimeSec:number; speaker:string; aircraftId?:string; direction:'inbound'|'outbound'; text:string; audioState:'none'|'queued'|'playing'|'done'|'failed'; }
 export interface Debrief { score:number; durationSec:number; handledRequests:number; totalRequests:number; commandsAccepted:number; commandsRejected:number; events:SimEvent[]; summary:string; }
 export interface PerformanceEvaluation { summary:string; strengths:string[]; improvements:string[]; phraseologyNotes:string[]; score:number; provider:'openai'|'local'; }
 export interface PilotContext { acceptedReadback?:string; radioOptions?:string[]; aircraft:Aircraft; scenarioFacts:string[]; objective:string; lastControllerMessage:string; }
-export interface PilotReply { text:string; voice?:string; provider:'demo'|'inworld'; }
+export interface PilotReply { responseId?:string; fallbackReason?:string; text:string; voice?:string; provider:'demo'|'inworld'; }
 export interface CommandCandidate { status:'accepted'|'clarification-needed'|'rejected'; action?:CommandAction; message:string; }
 export type VoiceState='idle'|'recording'|'processing'|'error';
 export interface RequestIntentContext {

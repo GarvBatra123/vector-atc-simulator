@@ -62,3 +62,5 @@ Weather PTT contention test in Electron: MER411 was ready during PTT. SKY604 was
 Verified weather denial with recorded PTT: SKY604 requested 245, received unable, and read back its assigned heading 225 and full callsign through live Inworld Router and TTS. Independent transcription confirmed both. Assigned heading stayed 225; denial was the next audible and logged pilot transmission. Production build and 30 tests passed.
 
 Verified AI interpretation of a recorded conversational refusal: SKY604 asked for 245, the controller said they could not give that turn and to stay on 225, OpenAI returned deny, and Inworld generated and voiced the next logged/audible readback with heading 225 and the phonetic callsign. Build and 31 tests passed.
+
+Delayed provider-status test: raw Inworld response IDs matched both SKY604 radio entries. Recorded PTT conversational approval turned actual and assigned headings from 225 to 245. Both Inworld MP3s independently transcribed. The readback was the next pilot heard and logged.
