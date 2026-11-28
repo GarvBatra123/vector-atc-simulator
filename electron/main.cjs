@@ -185,7 +185,7 @@ ipcMain.handle('vector:speak', async (_event, text, voice) => {
   if (typeof text !== 'string' || text.length < 1 || text.length > 1800) throw new Error('TTS text is invalid or too long.');
   const voiceId = await resolveVoiceId(voice);
   const result = await inworldFetch('https://api.inworld.ai/tts/v1/voice', {
-    text, voiceId, modelId: 'inworld-tts-2-flash', audioConfig: { audioEncoding: 'MP3' }, deliveryMode: 'BALANCED',
+    text: text.replace(/\bfower\b/gi, 'four'), voiceId, modelId: 'inworld-tts-2-flash', audioConfig: { audioEncoding: 'MP3' }, deliveryMode: 'BALANCED',
   });
   if (typeof result.audioContent !== 'string' || !result.audioContent) throw new Error('Inworld returned no audio.');
   return { audioBase64: result.audioContent, mimeType: 'audio/mpeg' };
