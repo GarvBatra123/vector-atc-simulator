@@ -246,7 +246,7 @@ async function playRadioAudio(player: HTMLAudioElement): Promise<void> {
   }
 }
 
-type QueuedTransmission = { text: string; voice?: string; resolve: (played: boolean) => void };
+type QueuedTransmission = { readback: boolean; text: string; voice?: string; resolve: (played: boolean) => void };
 const radioQueue: QueuedTransmission[] = [];
 let drainingRadio = false;
 let radioSuppressed = false;
@@ -358,9 +358,12 @@ async function drainRadioQueue(): Promise<void> {
 }
 
 /** Enqueue and play one pilot transmission. Resolves only after it ends. */
-export function speakRadio(text: string, voice?: string): Promise<boolean> {
+export function speakRadio(text: string, voice?: string, readback = false): Promise<boolean> {
   return new Promise(resolve => {
-    radioQueue.push({ text, voice, resolve });
+    const nextRoutine = readback ? radioQueue.findIndex(item => !item.readback) : -1;
+    const item = { text, voice, resolve, readback };
+    if (nextRoutine < 0) radioQueue.push(item);
+    else radioQueue.splice(nextRoutine, 0, item);
     void drainRadioQueue();
   });
 }

@@ -55,11 +55,11 @@ export default function App() {
 
   useEffect(() => { void getVoiceProviderStatus().then(setProviderStatus); void refreshAudioInputs(); const handler = () => void refreshAudioInputs(); navigator.mediaDevices?.addEventListener('devicechange', handler); return () => navigator.mediaDevices?.removeEventListener('devicechange', handler); }, []);
 
-  const addRadio = (message: Omit<RadioMessage, 'id' | 'audioState'>, voice?: string) => {
+  const addRadio = (message: Omit<RadioMessage, 'id' | 'audioState'>, voice?: string, readback = false) => {
     const row: RadioMessage = { ...message, text: toAviationReadout(message.text), id: `radio-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, audioState: 'none' };
     communicationsRef.current = [...communicationsRef.current.slice(-30), row];
     setRadio(previous => [...previous.slice(-30), row]);
-    if (message.direction === 'inbound' && voiceEnabled) void speakRadio(message.text, voice);
+    if (message.direction === 'inbound' && voiceEnabled) void speakRadio(row.text, voice, readback);
   };
 
   const requestPilotReply = async (context: PilotContext) => {
@@ -200,7 +200,11 @@ export default function App() {
         const aircraft = engine.getSnapshot().aircraft.find(a => a.id === action.aircraftId);
         if (aircraft) {
           const reply = await requestPilotReply({ aircraft, scenarioFacts: approachScenario.facts, objective: 'Safely complete the approach. Give a concise readback of the actual instruction.', lastControllerMessage: raw.trim() });
-          addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined);
+          const instruction = action.type === 'set-heading' ? 'heading ' + String(action.headingDeg).padStart(3,'0')
+            : action.type === 'set-altitude' ? 'maintain ' + action.altitudeFt + ' feet'
+            : action.type === 'set-speed' ? 'maintain ' + action.speedKt + ' knots'
+            : action.type === 'hold' ? 'holding at ' + action.fixId : 'roger';
+          addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: instruction + ', ' + aircraft.callsign + '.' }, reply.voice, true);
         }
         setEvents(engine.getEvents());
       }
