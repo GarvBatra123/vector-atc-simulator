@@ -66,7 +66,7 @@ export class SimulationEngine {
     this.workloadRaised = false; this.triggeredCheckIns.clear(); this.finished = false; this.running = true; this.endReason = null;
     this.emit('scenario-started', 'system', `Started ${this.scenario.title}.`);
     for (const aircraft of this.aircraft.slice(0, emergencyCount)) {
-      this.triggerPriorityRequest(aircraft.id, `emergency-${aircraft.id}`, 'declares an emergency and requests priority.');
+      this.triggerPriorityRequest(aircraft.id, `emergency-${aircraft.id}`, 'reports smoke in the cabin, declares an emergency and requests immediate landing.');
     }
     return this.getSnapshot();
   }
@@ -199,7 +199,7 @@ export class SimulationEngine {
     const pacing = DIFFICULTY_PACING[this.difficulty];
     if (!this.requestTriggered && this.simTimeSec >= pacing.priorityAtSec) {
       this.requestTriggered = true;
-      this.triggerPriorityRequest('ac-604', 'request-priority', 'requests priority due to a fictional technical concern.');
+      this.triggerPriorityRequest('ac-604', 'request-priority', 'reports a hydraulic system indication and requests priority for landing.');
     }
     if (pacing.extraPriorityAtSec !== undefined && !this.extraRequestTriggered && this.simTimeSec >= pacing.extraPriorityAtSec) {
       this.extraRequestTriggered = true;

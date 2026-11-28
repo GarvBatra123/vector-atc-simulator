@@ -157,6 +157,7 @@ ipcMain.handle('vector:create-transcription-secret', async () => {
 ipcMain.handle('vector:pilot-reply', async (_event, context) => {
   if (!context || typeof context !== 'object' || !context.aircraft || typeof context.aircraft.callsign !== 'string') throw new Error('Invalid pilot context.');
   const { aircraft } = context;
+  const options = Array.isArray(context.radioOptions) ? context.radioOptions.filter(line => typeof line === 'string' && line.length <= 240).slice(0,3) : [];
   const prompt = JSON.stringify({
     callsign: aircraft.callsign,
     altitudeFt: aircraft.altitudeFt,
@@ -172,13 +173,13 @@ ipcMain.handle('vector:pilot-reply', async (_event, context) => {
   });
   const result = await inworldFetch('https://api.inworld.ai/v1/responses', {
     model: 'auto', store: false, max_output_tokens: 100,
-    instructions: `Act as fictional pilot ${aircraft.callsign} in a fictional ATC training simulation. Reply with one concise standard ICAO-style radiotelephony transmission, maximum 35 words. Use the displayed callsign exactly as supplied; the application handles phonetic readout. Read back only the controller's explicit instruction and current stated aircraft data. If unclear, request clarification. Do not invent clearances, operational facts, or aircraft state changes. This is not real-world aviation guidance. Pilot style: ${String(aircraft.pilotId || 'calm').slice(0, 40)}.`,
-    input: prompt,
+    instructions: options.length ? "Choose the clearest pilot transmission from these alternatives. Return the chosen line verbatim." : `Act as fictional pilot ${aircraft.callsign} in a fictional ATC training simulation. Reply with one concise standard ICAO-style radiotelephony transmission, maximum 35 words. Use the displayed callsign exactly as supplied; the application handles phonetic readout. Read back only the controller's explicit instruction and current stated aircraft data. If unclear, request clarification. Do not invent clearances, operational facts, or aircraft state changes. This is not real-world aviation guidance. Pilot style: ${String(aircraft.pilotId || 'calm').slice(0, 40)}.`,
+    input: options.length ? JSON.stringify(options) : prompt,
   });
   const text = (result.output || []).flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join(' ').trim();
-  if (!text) throw new Error('Inworld returned no pilot text.');
+  if (!text && !options.length) throw new Error('Inworld returned no pilot text.');
   const voice = await selectPilotVoice(aircraft);
-  return { text: text.slice(0, 400), voice, provider: 'inworld' };
+  return { text: options.length && !options.includes(text) ? options[0] : text.slice(0, 400), voice, provider: 'inworld' };
 });
 
 ipcMain.handle('vector:speak', async (_event, text, voice) => {

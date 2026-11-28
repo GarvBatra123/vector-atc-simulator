@@ -46,3 +46,5 @@ VECTOR models fictional airspace and is not certified for real-world aviation us
 Debrief scrolling and Back to home verified in a 1150 × 650 Electron window. The final note was visible after scrolling. Compound clearance parsing passed all 13 regression cases and the production build passed. Live audio playback was not tested in this pass.
 
 Recorded PTT through Electron, live speech recognition and Inworld TTS verified for NVA218. Independent transcription of the returned MP3 confirmed 4,000 feet, 180 knots, heading 090, then the full phonetic callsign. The initial immediate-speech trial lost callsign letters. Trials with a brief leading pause succeeded.
+
+Pilot check-ins and priority requests now use scenario-specific wording based on FAA AIM sections 4-2 and 5-3. Electron radio log verified a descent check-in and hydraulic priority request. Live Inworld compound readback independently transcribed successfully. Build and 13 clearance tests passed.

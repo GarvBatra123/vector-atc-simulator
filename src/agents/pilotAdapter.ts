@@ -51,18 +51,25 @@ function formatReadback(context: PilotContext): string {
 
 export class DemoPilotAdapter implements PilotAdapter {
   async reply(context: PilotContext): Promise<PilotReply> {
-    const clean = formatReadback(context).slice(0, 220);
+    const clean = (context.radioOptions?.[0] ?? formatReadback(context)).slice(0, 220);
     return { text: clean, voice: profileFor(context.aircraft.callsign).voice, provider: 'demo' };
   }
 }
 
-/** Builds a short unsolicited transmission for deterministic scenario triggers. */
-export function demoPilotRequest(context: PilotContext, kind: 'traffic' | 'weather' | 'priority' = 'traffic'): PilotReply {
-  const { callsign } = context.aircraft;
-  const text = kind === 'priority'
-    ? `${callsign}, requesting priority handling due to a fictional onboard issue.`
-    : kind === 'weather'
-      ? `${callsign}, requesting a small deviation around simulated weather.`
-      : `${callsign}, requesting further descent when able.`;
-  return { text, voice: profileFor(callsign).voice, provider: 'demo' };
+
+export function checkInOptions(a: PilotContext['aircraft']): string[] {
+  const current = Math.round(a.altitudeFt / 100) * 100;
+  const target = a.targetAltitudeFt;
+  const prefix = `Vector Approach, ${a.callsign}, `;
+  if (current === target) return [prefix + `level ${target} feet.`];
+  const trend = target > current ? 'climbing' : 'descending';
+  return ['passing', 'leaving'].map(word => prefix + `${word} ${current} feet, ${trend} to ${target} feet.`);
+}
+
+export function requestOptions(callsign: string, id: string): string[] {
+  const prefix = `Vector Approach, ${callsign}, `;
+  if (id.startsWith('emergency-')) return [prefix + 'declaring an emergency, smoke in the cabin, request immediate landing.'];
+  if (id === 'request-priority') return [prefix + 'hydraulic system indication, request priority for landing.',
+    prefix + 'request priority for landing due to a hydraulic system indication.'];
+  return [prefix + 'request priority for landing.'];
 }

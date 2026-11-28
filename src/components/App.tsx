@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, ArrowDown, ArrowUp, AudioLines, Check, ChevronRight, CircleHelp, Clock3, Compass, Crosshair, Mic, Pause, Play, Radio, RotateCcw, Send, Shield, SlidersHorizontal, Volume2, X } from 'lucide-react';
 import { SimulationEngine } from '../engine/SimulationEngine';
 import { interpretCommand } from '../agents/commandInterpreter';
-import { DemoPilotAdapter } from '../agents/pilotAdapter';
+import { DemoPilotAdapter, requestOptions, checkInOptions } from '../agents/pilotAdapter';
 import { beginRecording, getVoiceProviderStatus, setRadioSuppressed, speakRadio, transcribeAudio, type Recording } from '../audio/voice';
 import { toAviationReadout } from '../audio/phraseology';
 import type { Aircraft, CommandAction, Debrief, PerformanceEvaluation, PilotContext, RadioMessage, SimEvent, SimSnapshot, SimulationDifficulty } from '../shared/contracts';
@@ -95,14 +95,14 @@ export default function App() {
           if (event.type === 'pilot-check-in' && event.aircraftId) {
             const aircraft = next.aircraft.find(a => a.id === event.aircraftId);
             if (aircraft) {
-              const context: PilotContext = { aircraft, scenarioFacts: approachScenario.facts, objective: 'Make a brief routine position and status report using only this aircraft state. Do not request priority or invent details.', lastControllerMessage: 'Routine pilot check-in event.' };
+              const context: PilotContext = { aircraft, radioOptions: checkInOptions(aircraft), scenarioFacts: [], objective: 'Initial contact', lastControllerMessage: '' };
               void requestPilotReply(context).then(reply => addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined));
             }
           }
           if (event.type === 'pilot-request' && event.aircraftId) {
             const aircraft = next.aircraft.find(a => a.id === event.aircraftId);
             if (aircraft) {
-              const context: PilotContext = { aircraft, scenarioFacts: approachScenario.facts, objective: 'Make a short pilot transmission for the deterministic priority request. State the issue and request priority; do not invent facts.', lastControllerMessage: 'A priority request was triggered by the scenario.' };
+              const context: PilotContext = { aircraft, radioOptions: requestOptions(aircraft.callsign, String(event.data?.requestId)), scenarioFacts: [], objective: 'Pilot request', lastControllerMessage: '' };
               void requestPilotReply(context).then(reply => addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId: aircraft.id, direction: 'inbound', text: reply.text }, reply.provider === 'inworld' ? reply.voice : undefined));
             }
           }

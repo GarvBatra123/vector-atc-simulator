@@ -14,6 +14,8 @@ const readDigits = (value: string) => [...value].map(digit => digits[digit]).joi
 export function toAviationReadout(text: string): string {
   let output = text.replace(/\b([A-Z]{3})(\d{1,4})\b/gi, (_match, letters: string, flightNumber: string) =>
     `${[...letters.toUpperCase()].map(letter => phonetic[letter]).join(' ')} ${readDigits(flightNumber)}`);
+  output = output.replace(/\b(\d{1,2}),?([1-9])00\s*(?:feet|foot|ft)\b/gi,
+    (_match, thousands: string, hundreds: string) => `${readDigits(thousands)} thousand ${readDigits(hundreds)} hundred feet`);
   output = output.replace(/\b(\d{1,2}),?000\s*(?:feet|foot|ft)\b/gi, (_match, thousands: string) => `${readDigits(thousands)} thousand feet`);
   output = output.replace(/\b\d{2,3}\b/g, digitsText => readDigits(digitsText));
   const digitPronunciation: Record<string, string> = { three: 'tree', four: 'fower', five: 'fife', nine: 'niner' };
