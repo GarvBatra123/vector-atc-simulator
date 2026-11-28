@@ -194,7 +194,7 @@ export class SimulationEngine {
       if (this.simTimeSec < checkIn.atSec || this.triggeredCheckIns.has(checkIn.aircraftId)) continue;
       this.triggeredCheckIns.add(checkIn.aircraftId);
       const a = this.aircraft.find(candidate => candidate.id === checkIn.aircraftId);
-      if (a) this.emit('pilot-check-in', 'pilot', `${a.callsign} checking in, inbound in the assigned sector.`, a.id, { pilotId: a.pilotId, interaction: 'check-in' });
+      if (a && a.status !== 'emergency') this.emit('pilot-check-in', 'pilot', `${a.callsign} checking in, inbound in the assigned sector.`, a.id, { pilotId: a.pilotId, interaction: 'check-in' });
     }
     const pacing = DIFFICULTY_PACING[this.difficulty];
     if (!this.requestTriggered && this.simTimeSec >= pacing.priorityAtSec) {

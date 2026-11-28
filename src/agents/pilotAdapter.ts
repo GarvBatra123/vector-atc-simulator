@@ -68,7 +68,7 @@ export function checkInOptions(a: PilotContext['aircraft']): string[] {
 
 export function requestOptions(callsign: string, id: string): string[] {
   const prefix = `Vector Approach, ${callsign}, `;
-  if (id.startsWith('emergency-')) return [prefix + 'declaring an emergency, smoke in the cabin, request immediate landing.'];
+  if (id.startsWith('emergency-')) return ['Mayday, Mayday, Mayday. ' + prefix + 'smoke in the cabin, request immediate landing.'];
   if (id === 'request-priority') return [prefix + 'hydraulic system indication, request priority for landing.',
     prefix + 'request priority for landing due to a hydraulic system indication.'];
   return [prefix + 'request priority for landing.'];
