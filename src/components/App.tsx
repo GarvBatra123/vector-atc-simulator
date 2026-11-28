@@ -67,6 +67,7 @@ export default function App() {
       try { return await withTimeout(window.vectorBridge.pilotReply(context), 18000); }
       catch { /* deterministic persona fallback preserves the scenario */ }
     }
+    if (context.radioOptions) setFeedback({ kind: 'info', text: context.aircraft.callsign + ': using local pilot wording.' });
     return pilots.reply(context);
   };
 

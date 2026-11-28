@@ -81,7 +81,7 @@ export function requestOptions(callsign: string, id: string): string[] {
   const [kind, detail] = id.split(':');
   const prefix = 'Vector Approach, ' + callsign + ', ';
   switch (kind) {
-    case 'lower': return [prefix + 'request descent to ' + detail + ' feet.'];
+    case 'lower': return [prefix + 'request descent to ' + detail + ' feet.', prefix + 'request lower, ' + detail + ' feet.', prefix + 'request ' + detail + ' feet.'];
     case 'weather': return [prefix + 'request heading ' + detail.padStart(3, '0') + ' to avoid weather.'];
     case 'emergency': return ['Mayday, Mayday, Mayday. ' + prefix + detail + ', request immediate landing.'];
     case 'priority': return [prefix + detail + ', request priority for landing.'];

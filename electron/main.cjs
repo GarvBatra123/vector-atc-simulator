@@ -172,25 +172,36 @@ ipcMain.handle('vector:pilot-reply', async (_event, context) => {
     objective: String(context.objective || '').slice(0, 240),
     lastControllerMessage: String(context.lastControllerMessage || '').slice(0, 500),
   });
+  const routine = options.length > 0 && !acceptedReadback;
+  const routineFacts = { facility: 'Vector Approach', callsign: aircraft.callsign, purpose: context.objective };
+  if (context.objective === 'Initial contact') {
+    routineFacts.passingFeet = Math.round(aircraft.altitudeFt / 100) * 100;
+    routineFacts.assignedFeet = aircraft.targetAltitudeFt;
+  } else {
+    routineFacts.request = aircraft.pendingRequest;
+  }
   const payload = {
     model: 'auto', store: false, max_output_tokens: 800,
-    instructions: acceptedReadback ? "Generate one concise spoken pilot readback from the ordered clearance elements in the input. Keep each instruction and its wording, values, units and sequence intact. You may use a brief Roger or Wilco lead-in. Use digits for numeric values and the alphanumeric callsign exactly as supplied, once, in its given position. Return only the pilot transmission." : options.length ? "Choose the clearest pilot transmission from these alternatives. Return the chosen line verbatim." : `Act as fictional pilot ${aircraft.callsign} in a fictional ATC training simulation. Reply with one concise standard ICAO-style radiotelephony transmission, maximum 35 words. Use the displayed callsign exactly as supplied; the application handles phonetic readout. Read back only the controller's explicit instruction and current stated aircraft data. If unclear, request clarification. Do not invent clearances, operational facts, or aircraft state changes. This is not real-world aviation guidance. Pilot style: ${String(aircraft.pilotId || 'calm').slice(0, 40)}.`,
-    input: acceptedReadback || (options.length ? JSON.stringify(options) : prompt),
+    instructions: acceptedReadback ? "Generate one concise spoken pilot readback from the ordered clearance elements in the input. Keep each instruction and its wording, values, units and sequence intact. You may use a brief Roger or Wilco lead-in. Use digits for numeric values and the alphanumeric callsign exactly as supplied, once, in its given position. Return only the pilot transmission." : options.length ? "Write one concise radio call from the supplied simulation facts. Address the facility, then identify the aircraft with the exact alphanumeric callsign. For lower requests say request descent to the specified altitude in feet. For weather requests ask for the specified three-digit heading to avoid weather. For initial contact report passing altitude and assigned altitude or level altitude. Use digits for all values. For priority or emergency state the supplied reason and request. Output plain dialogue only." : `Act as fictional pilot ${aircraft.callsign} in a fictional ATC training simulation. Reply with one concise standard ICAO-style radiotelephony transmission, maximum 35 words. Use the displayed callsign exactly as supplied; the application handles phonetic readout. Read back only the controller's explicit instruction and current stated aircraft data. If unclear, request clarification. Do not invent clearances, operational facts, or aircraft state changes. This is not real-world aviation guidance. Pilot style: ${String(aircraft.pilotId || 'calm').slice(0, 40)}.`,
+    input: acceptedReadback || (routine ? JSON.stringify(routineFacts) : prompt),
   };
   const result = await inworldFetch('https://api.inworld.ai/v1/responses', payload);
   const dialogue = result => (result.output || []).flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join(' ').trim();
-  let text = dialogue(result);
-  if (result.status === 'incomplete' || !text) throw new Error('Inworld pilot response incomplete: ' + (result.incomplete_details?.reason || 'no dialogue'));
   const normalize = line => line.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(?:roger|wilco) /, '');
-  if (options.length && !options.some(option => normalize(option) === normalize(text))) throw new Error('Pilot response did not match the scenario request.');
-  if (acceptedReadback) {
-    if (normalize(text) !== normalize(acceptedReadback)) {
-      const retry = await inworldFetch('https://api.inworld.ai/v1/responses', { ...payload,
-        instructions: 'The input is an approved radio transmission. Output it verbatim as plain text, preserving every word, digit, and callsign. No commentary.' });
-      text = retry.status === 'completed' ? dialogue(retry) : '';
-    }
-    if (normalize(text) !== normalize(acceptedReadback)) throw new Error('Pilot readback differed from the accepted clearance.');
+  const expected = acceptedReadback ? [acceptedReadback] : options;
+  const usable = response => {
+    if (response.status === 'incomplete') return '';
+    const line = dialogue(response).replace(/^["“]|["”]$/g, '').trim();
+    return line && (!expected.length || expected.some(option => normalize(option) === normalize(line))) ? line : '';
+  };
+  let text = usable(result);
+  if (!text && expected.length) {
+    const retry = await inworldFetch('https://api.inworld.ai/v1/responses', { ...payload,
+      instructions: 'Transmit the supplied radio line verbatim. Preserve all words, digits and callsign. Plain text only.',
+      input: expected[0] });
+    text = usable(retry);
   }
+  if (!text) throw new Error('Inworld did not return a complete radio call matching the scenario facts.');
   const voice = await selectPilotVoice(aircraft);
   return { text: text.slice(0, 600), voice, provider: 'inworld' };
 });

@@ -54,3 +54,5 @@ Verified both pilot request MP3s from a live Inworld Electron session by indepen
 Verified rotating routine, priority and emergency calls, grant/deny handling and matching explicit clearances. Production build and 27 tests passed. Electron recorded PTT accepted SKY604 weather deviation approval, set heading 245, and returned independently transcribed Inworld audio. The readback used local wording when the pilot text provider returned empty.
 
 Live lower-altitude PTT verification: the old 100-token Router limit was exhausted entirely by reasoning. With an 800-token allowance, approval and denial both returned validated Inworld dialogue. Independent transcription of Inworld TTS confirmed 4000 and 5000 feet respectively and the complete phonetic NVA218 callsign. Flight strip target changed only on approval. Build and 27 tests passed.
+
+Electron verification: Router generated the NVA218 descent request directly from lower:4000 on its first attempt. Inworld TTS generated the MP3; independent transcription confirmed Vector Approach, the full callsign and four thousand feet. The initial check-in exercised the new Router retry successfully.
