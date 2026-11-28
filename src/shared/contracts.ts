@@ -13,7 +13,7 @@ export interface SimEvent { id:string; simTimeSec:number; type:string; aircraftI
 export interface RadioMessage { id:string; simTimeSec:number; speaker:string; aircraftId?:string; direction:'inbound'|'outbound'; text:string; audioState:'none'|'queued'|'playing'|'done'|'failed'; }
 export interface Debrief { score:number; durationSec:number; handledRequests:number; totalRequests:number; commandsAccepted:number; commandsRejected:number; events:SimEvent[]; summary:string; }
 export interface PerformanceEvaluation { summary:string; strengths:string[]; improvements:string[]; phraseologyNotes:string[]; score:number; provider:'openai'|'local'; }
-export interface PilotContext { radioOptions?:string[]; aircraft:Aircraft; scenarioFacts:string[]; objective:string; lastControllerMessage:string; }
+export interface PilotContext { acceptedReadback?:string; radioOptions?:string[]; aircraft:Aircraft; scenarioFacts:string[]; objective:string; lastControllerMessage:string; }
 export interface PilotReply { text:string; voice?:string; provider:'demo'|'inworld'; }
 export interface CommandCandidate { status:'accepted'|'clarification-needed'|'rejected'; action?:CommandAction; message:string; }
 export type VoiceState='idle'|'recording'|'processing'|'error';

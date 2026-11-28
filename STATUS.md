@@ -52,3 +52,5 @@ Pilot check-ins and priority requests now use scenario-specific wording based on
 Verified both pilot request MP3s from a live Inworld Electron session by independent transcription. Smoke-in-cabin distress opens with three Maydays. Ordinary hydraulic priority uses a plain request. Emergency aircraft skip scheduled routine check-ins.
 
 Verified rotating routine, priority and emergency calls, grant/deny handling and matching explicit clearances. Production build and 27 tests passed. Electron recorded PTT accepted SKY604 weather deviation approval, set heading 245, and returned independently transcribed Inworld audio. The readback used local wording when the pilot text provider returned empty.
+
+Live lower-altitude PTT verification: the old 100-token Router limit was exhausted entirely by reasoning. With an 800-token allowance, approval and denial both returned validated Inworld dialogue. Independent transcription of Inworld TTS confirmed 4000 and 5000 feet respectively and the complete phonetic NVA218 callsign. Flight strip target changed only on approval. Build and 27 tests passed.

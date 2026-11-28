@@ -64,7 +64,7 @@ export default function App() {
 
   const requestPilotReply = async (context: PilotContext) => {
     if (providerStatus.inworldPilot && window.vectorBridge) {
-      try { return await withTimeout(window.vectorBridge.pilotReply(context), 6500); }
+      try { return await withTimeout(window.vectorBridge.pilotReply(context), 18000); }
       catch { /* deterministic persona fallback preserves the scenario */ }
     }
     return pilots.reply(context);
@@ -230,15 +230,18 @@ export default function App() {
               if (originalRequest?.startsWith('lower:')) return 'descend and maintain ' + aircraft.targetAltitudeFt + ' feet';
               return 'priority approved';
             }
-            case 'deny-request': return 'request denied, roger';
+            case 'deny-request': return originalRequest?.startsWith('lower:') ? 'request denied, maintaining ' + aircraft.targetAltitudeFt + ' feet' : 'request denied, roger';
             case 'request-clarification': return originalRequest ? requestOptions(aircraft.callsign, originalRequest)[0] : 'say again';
             case 'hold': return 'holding at ' + action.fixId;
             default: return 'roger';
           }
         }).join(', ');
         if (!failure) setFeedback({ kind: 'good', text: aircraft.callsign + ': ' + instructions + '.' });
-        const reply = await requestPilotReply({ aircraft, scenarioFacts: approachScenario.facts, objective: 'Read back the accepted clearance.', lastControllerMessage: raw.trim() });
-        addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId, direction: 'inbound', text: accepted.length === 1 && accepted[0].type === 'request-clarification' ? instructions : instructions + ', ' + aircraft.callsign + '.' }, reply.voice, true);
+        const acceptedReadback = accepted.length === 1 && accepted[0].type === 'request-clarification'
+          ? instructions : instructions + ', ' + aircraft.callsign + '.';
+        const reply = await requestPilotReply({ aircraft, acceptedReadback, scenarioFacts: [], objective: 'Read back the accepted clearance.', lastControllerMessage: raw.trim() });
+        if (reply.provider !== 'inworld') setFeedback({ kind: 'info', text: 'Using local readback wording. ' + acceptedReadback });
+        addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId, direction: 'inbound', text: reply.provider === 'inworld' ? reply.text : acceptedReadback }, reply.voice, true);
       }
     } finally { radioHoldRef.current = false; setRadioSuppressed(false); }
   };
