@@ -1,0 +1,44 @@
+# VECTOR implementation status
+
+## Shared architecture
+
+Electron + React + TypeScript + Vite. `src/shared/contracts.ts` is the renderer/engine/provider bridge contract. The deterministic simulation engine is authoritative; AI only returns pilot text, transcription, TTS audio, and a debrief narrative. API secrets are loaded in Electron main from `%APPDATA%\vector-atc-simulator\.env`; the renderer receives no standard API key.
+
+## Integrated MVP
+
+- Desktop briefing screen with difficulty, aircraft-count, and emergency-count controls.
+- Live radar and traffic strips. Aircraft display callsign, speed, altitude, and heading from the current engine snapshot. The briefing preview and live scope use a green radar palette.
+- Single-channel FIFO pilot radio. It serializes pilot audio; push-to-talk pauses current pilot playback and keeps calls queued until the controller finishes. Controller readbacks then rejoin the same queue.
+- OpenAI Realtime transcription path: Electron main mints a short-lived transcription secret; renderer streams mono 24 kHz PCM to `gpt-live-transcribe`, shows partial transcript deltas in the command field, commits on release, then automatically submits the final transcript. If live connection/transcription fails, it falls back to `gpt-transcribe` file transcription.
+- Typed command input remains separate: a typed command is sent with Transmit. The parser normalizes compact and spoken callsigns, aviation phonetic letters, and spoken digits before interpreting heading, altitude, speed, hold, acknowledge, and clarification commands.
+- Radio readout expands three-letter callsigns to the ICAO spelling alphabet and uses aviation digit pronunciations such as tree, fower, fife, and niner.
+- Inworld Router provides pilot dialogue. Inworld TTS uses `inworld-tts-2-flash`. When the workspace voice catalog is reachable, the app reads English voice metadata and assigns pilot voices across the available genders and accent tags/descriptions/locales. Real variety depends on the workspace catalog.
+- Collision event terminates the run below 0.5 NM horizontal distance and below 1,000 ft vertical separation. Ground impact terminates at zero altitude. These are simplified fictional simulation thresholds.
+- PTT radio control explanation now states: live text appears and sends on release; typed commands use Transmit.
+
+## Files
+
+- Frontend: `src/components/App.tsx`, `src/style.css`
+- Audio and radio: `src/audio/voice.ts`, `src/audio/phraseology.ts`
+- Command normalization: `src/agents/commandInterpreter.ts`
+- Scenario and engine: `src/scenarios/approach.ts`, `src/engine/SimulationEngine.ts`
+- Provider bridge: `electron/main.cjs`, `electron/preload.cjs`, `src/shared/contracts.ts`
+
+## Verification
+
+- `npm run build`: passed after the integrated UI, engine, radio queue, phraseology, and live-transcription renderer changes.
+- `node --check electron/main.cjs`: passed.
+- `node --check electron/preload.cjs`: passed.
+- Focused runtime assertions: passed for compact/spoken callsign equivalence, spoken altitude/heading/speed normalization, and phonetic/niner readout.
+- Simulation agent ran focused checks for collision termination, vertical separation, ground impact, difficulty schedules, and configured traffic; it reported those checks passing.
+- Live OpenAI Realtime token creation could not be verified from this environment: DNS resolution for `api.openai.com` failed. The implementation uses the documented `gpt-live-transcribe` Realtime flow, but an internet-connected Electron runtime is still required to confirm provider behavior.
+- The Electron main/preload process changed, so close and relaunch the desktop app before testing Realtime transcription or new Inworld voice assignments. Renderer-only layout updates hot reload.
+- Visual acceptance was not manually captured after the latest briefing layout update.
+
+## Credentials and distribution
+
+No key values are stored in source or this status file. The workspace credential file should remain local and ignored. Standard provider keys in a distributed desktop application cannot be kept confidential; public release needs a backend credential broker.
+
+## Scope notice
+
+VECTOR models fictional airspace and is not certified for real-world aviation use or competency assessment. The collision and ground-impact rules are game-simulation triggers, not operational safety calculations.
