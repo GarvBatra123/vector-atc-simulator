@@ -28,17 +28,37 @@ function numberFormPattern(number: string): string {
 }
 
 function normalizeSpokenNumbers(text: string): string {
-  const digitAlternatives = Object.values(SPOKEN_DIGITS).flat().join('|');
-  const digitPattern = `(?:${digitAlternatives}|\\d)`;
-  const toDigits = (phrase: string) => phrase.split(/[\s-]+/).map(token => {
-    const digit = Object.entries(SPOKEN_DIGITS).find(([, words]) => words.includes(token));
-    return digit?.[0] ?? token;
-  }).join('');
-  return text
-    .replace(new RegExp(`\\b(${digitPattern}(?:[\\s-]+${digitPattern})?)\\s+thousand\\b`, 'gi'), (_match, value: string) => `${toDigits(value)}000`)
-    .replace(new RegExp(`\\b${digitPattern}(?:[\\s-]+${digitPattern}){1,3}\\b`, 'gi'), toDigits);
+  const digits = Object.fromEntries(Object.entries(SPOKEN_DIGITS).flatMap(([digit, words]) => words.map(word => [word, digit])));
+  const cardinals: Record<string, number> = {
+    ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16,
+    seventeen:17, eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40, fifty:50,
+    sixty:60, seventy:70, eighty:80, ninety:90,
+  };
+  const word = [...Object.keys(digits), ...Object.keys(cardinals), 'hundred', 'thousand', '\\d+'].join('|');
+  const phrase = new RegExp(`\\b(?:${word})(?:[ -]+(?:${word}))*\\b`, 'gi');
+  return text.replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(hundred|thousand) and (?=\w)/gi, '$1 ').replace(phrase, raw => {
+    const tokens = raw.toLowerCase().split(/[ -]+/);
+    if (tokens.every(token => token in digits || /^\d+$/.test(token))) {
+      return tokens.map(token => digits[token] ?? token).join('');
+    }
+    // Radio speeds and headings are also spoken as "one eighty" and "two seventy".
+    if ((tokens.length === 2 || (tokens.length === 3 && tokens[2] in digits)) && tokens[0] in digits && cardinals[tokens[1]] >= 20) {
+      return String(Number(digits[tokens[0]]) * 100 + cardinals[tokens[1]] + Number(digits[tokens[2]] ?? 0));
+    }
+    let total = 0;
+    let group = 0;
+    let digitRun = '';
+    for (const token of tokens) {
+      if (token in digits || /^\d+$/.test(token)) { digitRun += digits[token] ?? token; continue; }
+      group += Number(digitRun);
+      digitRun = '';
+      if (token === 'thousand') { total += (group || 1) * 1000; group = 0; }
+      else if (token === 'hundred') group = (group || 1) * 100;
+      else group += cardinals[token];
+    }
+    return String(total + group + Number(digitRun));
+  });
 }
-
 function findAircraft(text: string, aircraft: Aircraft[]): Aircraft | undefined {
   const upper = text.toUpperCase();
   const matches = aircraft.filter((item) => {
@@ -50,13 +70,12 @@ function findAircraft(text: string, aircraft: Aircraft[]): Aircraft | undefined 
 
 const clarification = (message: string): CommandCandidate => ({ status: 'clarification-needed', message });
 const rejected = (message: string): CommandCandidate => ({ status: 'rejected', message });
-const accepted = (action: CommandAction, message: string): CommandCandidate => ({ status: 'accepted', action, message });
 
 /**
  * Conservative offline parser. It only returns an action when a callsign and a
  * supported command are explicit; the engine remains responsible for validation.
  */
-export function interpretCommand(text: string, snapshot: SimSnapshot): CommandCandidate {
+export function interpretCommand(text: string, snapshot: SimSnapshot): CommandCandidate & { actions?: CommandAction[] } {
   const clean = normalizeSpokenNumbers(normalizeSpokenCallsigns(text, snapshot.aircraft)).trim().replace(/[,.!?]+$/g, '');
   if (!clean) return clarification('No speech or command was received.');
   const target = findAircraft(clean, snapshot.aircraft);
@@ -64,34 +83,50 @@ export function interpretCommand(text: string, snapshot: SimSnapshot): CommandCa
     const known = snapshot.aircraft.map((item) => item.callsign).join(', ');
     return clarification(`Name one aircraft explicitly (${known}).`);
   }
-  const lower = clean.toLowerCase();
-  let match: RegExpMatchArray | null;
-
-  if ((match = lower.match(/\b(?:heading|course)\s+(?:to\s+)?(\d{1,3})\b/))) {
-    const headingDeg = Number(match[1]);
-    if (headingDeg > 360) return rejected('Heading must be between 000 and 360 degrees.');
-    return accepted({ type: 'set-heading', aircraftId: target.id, headingDeg: headingDeg % 360 }, `${target.callsign}: heading ${String(headingDeg % 360).padStart(3, '0')}.`);
+  let remaining = clean.toLowerCase().replace(new RegExp(`\\b${target.callsign}\\b`, 'gi'), ' ').trim();
+  const aircraftId = target.id;
+  const actions: CommandAction[] = [];
+  const descriptions: string[] = [];
+  while (remaining) {
+    remaining = remaining.replace(/^(?:[\s,;:.!?]+|(?:and|then|please)\b\s*)+/, '');
+    if (!remaining) break;
+    let match: RegExpMatchArray | null;
+    let action: CommandAction;
+    let description: string;
+    if ((match = remaining.match(/^(?:(?:turn\s+)?(?:left|right)\s+(?:(?:to\s+)?(?:heading\s+)?)?|(?:(?:fly|turn|maintain|set)\s+)?(?:heading|course)\s+(?:to\s+)?)(\d+)\b(?:\s*(?:degrees?|deg)\b)?/))) {
+      const value = Number(match[1]);
+      if (value > 360) return rejected('Heading must be between 000 and 360 degrees.');
+      action = {type:'set-heading', aircraftId, headingDeg:value % 360};
+      description = `heading ${String(value % 360).padStart(3,'0')}`;
+    } else if ((match = remaining.match(/^(?:(?:reduce|increase|adjust|set|maintain)\s+(?:your\s+)?speed\s*(?:to|of)?\s*|speed\s+(?:to\s+)?|(?:slow|accelerate)(?:\s+down)?\s+(?:to\s+)?)(\d+)\b(?:\s*(?:knots?|kts?)\b)?/)) ||
+               (match = remaining.match(/^(?:(?:maintain|reduce to|increase to)\s+)?(\d+)\s*(?:knots?|kts?)\b/))) {
+      const speedKt = Number(match[1]);
+      if (speedKt < 120 || speedKt > 300) return rejected('Speed must be between 120 and 300 knots.');
+      action = {type:'set-speed', aircraftId, speedKt};
+      description = `speed ${speedKt} knots`;
+    } else if ((match = remaining.match(/^(?:(?:climb|descend)(?:\s+(?:to|and)\s+maintain|\s+to)?|maintain|(?:set\s+)?altitude(?:\s+(?:to|of))?)\s+(?:an?\s+altitude\s+of\s+)?(flight\s+level\s+|fl\s*)?(\d+)\b(?:\s*(?:feet|ft)\b)?/)) ||
+               (match = remaining.match(/^(flight\s+level\s+|fl\s*)(\d+)\b/))) {
+      const altitudeFt = Number(match[2]) * (match[1] ? 100 : 1);
+      if (altitudeFt < 1000 || altitudeFt > 12000) return rejected('Altitude must be between 1,000 and 12,000 feet.');
+      action = {type:'set-altitude', aircraftId, altitudeFt};
+      description = `altitude ${altitudeFt.toLocaleString('en-US')} feet`;
+    } else if ((match = remaining.match(/^hold(?:\s+at|\s+over)?\s+([a-z0-9-]+)\b/))) {
+      const fixId = match[1].toUpperCase();
+      if (!KNOWN_FIXES.has(fixId)) return rejected(`Unknown fictional holding fix ${fixId}. Use NOVA, KILO, or ORBIT.`);
+      action = {type:'hold', aircraftId, fixId};
+      description = `hold at ${fixId}`;
+    } else if ((match = remaining.match(/^(?:acknowledged?|roger|wilco)\b/))) {
+      action = {type:'acknowledge', aircraftId};
+      description = 'acknowledgement recorded';
+    } else if ((match = remaining.match(/^(?:say again|repeat|clarify|clarification)\b/))) {
+      action = {type:'request-clarification', aircraftId};
+      description = 'clarification requested';
+    } else return clarification(`Please repeat the clearance. Could not interpret "${remaining}".`);
+    if (actions.some(previous => previous.type === action.type)) return clarification('Give one instruction per clearance type.');
+    actions.push(action);
+    descriptions.push(description);
+    remaining = remaining.slice(match[0].length);
   }
-  if ((match = lower.match(/\b(?:altitude|climb(?:\s+and\s+maintain|\s+to)?|descend(?:\s+and\s+maintain|\s+to)?|maintain)\D{0,24}(\d[\d,]*)\s*(?:feet|ft)?\b/))) {
-    const altitudeFt = Number(match[1].replaceAll(',', ''));
-    if (altitudeFt < 1000 || altitudeFt > 12000) return rejected('Altitude must be between 1,000 and 12,000 feet in this fictional scenario.');
-    return accepted({ type: 'set-altitude', aircraftId: target.id, altitudeFt }, `${target.callsign}: altitude ${altitudeFt.toLocaleString('en-US')} feet.`);
-  }
-  if ((match = lower.match(/\bspeed\D{0,16}(\d{2,3})\s*(?:knots|kts)?\b/))) {
-    const speedKt = Number(match[1]);
-    if (speedKt < 120 || speedKt > 300) return rejected('Speed must be between 120 and 300 knots in this fictional scenario.');
-    return accepted({ type: 'set-speed', aircraftId: target.id, speedKt }, `${target.callsign}: speed ${speedKt} knots.`);
-  }
-  if ((match = lower.match(/\bhold(?:\s+at|\s+over)?\s+([a-z0-9-]+)\b/))) {
-    const fixId = match[1].toUpperCase();
-    if (!KNOWN_FIXES.has(fixId)) return rejected(`Unknown fictional holding fix ${fixId}. Use NOVA, KILO, or ORBIT.`);
-    return accepted({ type: 'hold', aircraftId: target.id, fixId }, `${target.callsign}: hold at ${fixId}.`);
-  }
-  if (/\b(?:acknowledge|acknowledged|roger|wilco)\b/.test(lower)) {
-    return accepted({ type: 'acknowledge', aircraftId: target.id }, `${target.callsign}: acknowledgement recorded.`);
-  }
-  if (/\b(?:say again|repeat|clarify|clarification)\b/.test(lower)) {
-    return accepted({ type: 'request-clarification', aircraftId: target.id }, `${target.callsign}: clarification requested.`);
-  }
-  return clarification('I could not identify a supported clearance. Say a callsign, then heading, altitude, speed, hold, acknowledge, or say again.');
+  if (!actions.length) return clarification('Give the aircraft a heading, altitude, speed, or other supported instruction.');
+  return {status:'accepted', action:actions[0], actions, message:`${target.callsign}: ${descriptions.join(', ')}.`};
 }

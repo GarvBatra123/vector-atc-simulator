@@ -42,3 +42,5 @@ No key values are stored in source or this status file. The workspace credential
 ## Scope notice
 
 VECTOR models fictional airspace and is not certified for real-world aviation use or competency assessment. The collision and ground-impact rules are game-simulation triggers, not operational safety calculations.
+
+Debrief scrolling and Back to home verified in a 1150 × 650 Electron window. The final note was visible after scrolling. Compound clearance parsing passed all 13 regression cases and the production build passed. Live audio playback was not tested in this pass.

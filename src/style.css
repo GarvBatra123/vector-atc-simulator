@@ -72,3 +72,4 @@ html,body,#root,.vector-shell{height:100%;min-height:0}body{min-width:0;overflow
 .briefing-page .briefing-footer{margin-top:clamp(12px,2vh,22px)}
 @media(max-height:820px){.briefing-page{padding-top:12px;padding-bottom:8px}.briefing-page .briefing-kicker{margin-bottom:12px}.briefing-page .briefing-grid{gap:32px}.briefing-page .briefing-scope{height:clamp(230px,37vh,320px)}.briefing-page .briefing-copy h1{font-size:clamp(34px,3.4vw,46px);margin:10px 0}.briefing-page .mission-card{margin:12px 0}.briefing-page .briefing-footer{margin-top:8px}}
 
+.vector-shell:has(.debrief-page){height:100dvh;min-height:0;overflow:hidden}.vector-shell .debrief-page{min-height:0;flex:1 1 0;overflow-y:auto;justify-content:flex-start;display:block;scrollbar-gutter:stable}.debrief-home{display:block;margin:0 0 12px}.debrief-page .debrief-card{margin-inline:auto}

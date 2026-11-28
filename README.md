@@ -30,6 +30,10 @@ Push-to-talk streams 24 kHz PCM to OpenAI Realtime `gpt-live-transcribe`, displa
 
 Pilot calls are serialized on one radio channel. Starting push-to-talk pauses pilot playback and queued calls; queued transmissions resume afterward. Inworld Router generates pilot responses and `inworld-tts-2-flash` voices them. When the workspace voice catalog is available, VECTOR assigns available English voices across pilot genders and accent metadata. If the catalog exposes limited variety, the assignment is limited to those available voices.
 
+## Combined clearances
+
+Address one aircraft and give its heading, altitude, and speed in any order. For example, say “Papa Alpha Charlie seven three two, descend to six thousand feet, maintain one eight zero knots, fly heading zero niner zero.” The pilot reads back the accepted instructions together.
+
 ## Scenario controls
 
 Choose Beginner, Standard, or Advanced difficulty, aircraft count, and emergency count in the briefing screen. The simulator ends the run if two aircraft enter the configured proximity/separation threshold or an aircraft reaches zero altitude. Those are simplified simulation events, not real-world separation or flight-safety calculations.
@@ -39,3 +43,4 @@ Aircraft callsigns use fictional three-letter designators. Radio playback expand
 ## Scope
 
 The airspace, routes, aircraft, traffic and incidents are fictional. VECTOR is a training simulator, is not certified, and is not suitable for real-world aviation decisions or competency assessment. A credential embedded in or distributed with a desktop application is not confidential; public distribution requires a server-side credential broker.
+

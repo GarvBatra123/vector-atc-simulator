@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { interpretCommand } from '../src/agents/commandInterpreter.ts';
+
+const aircraftId = 'ac-218';
+const snapshot = {
+  aircraft: [
+    { id: aircraftId, callsign: 'NVA218' },
+    { id: 'ac-732', callsign: 'PAC732' },
+  ],
+};
+const heading = { type: 'set-heading', aircraftId, headingDeg: 90 };
+const altitude = { type: 'set-altitude', aircraftId, altitudeFt: 6000 };
+const speed = { type: 'set-speed', aircraftId, speedKt: 190 };
+const clauses = [
+  ['turn right heading 090', heading],
+  ['climb and maintain 6,000 feet', altitude],
+  ['maintain 190 knots', speed],
+];
+
+function expectActions(input, expected) {
+  const candidate = interpretCommand(input, snapshot);
+  assert.equal(candidate.status, 'accepted', candidate.message);
+  assert.deepEqual(candidate.actions ?? [candidate.action], expected);
+}
+
+for (const first of clauses) {
+  for (const second of clauses.filter(clause => clause !== first)) {
+    const third = clauses.find(clause => clause !== first && clause !== second);
+    const order = [first, second, third];
+    const input = 'NVA218, ' + order.map(([text]) => text).join(', ');
+    test(input, () => expectActions(input, order.map(([, action]) => action)));
+  }
+}
+
+for (const [input, expected] of [
+  ['NVA two one eight climb to six thousand feet', [altitude]],
+  ['November Victor Alpha two one eight, speed one niner zero knots', [speed]],
+  ['fly heading zero niner zero, NVA218', [heading]],
+  ['NVA218 descend to six thousand feet and reduce speed to one niner zero knots', [altitude, speed]],
+]) {
+  test(input, () => expectActions(input, expected));
+}
+
+for (const input of [
+  'NVA218 heading 090 and speed 999 knots',
+  'NVA218 speed 190 knots and climb to',
+  'NVA218 heading 090, PAC732 descend to 6000 feet',
+]) {
+  test('withhold the entire clearance: ' + input, () => {
+    const candidate = interpretCommand(input, snapshot);
+    assert.notEqual(candidate.status, 'accepted');
+    assert.equal(candidate.action, undefined);
+    assert.equal(candidate.actions?.length ?? 0, 0);
+  });
+}
