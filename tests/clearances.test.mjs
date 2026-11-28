@@ -5,7 +5,7 @@ import { interpretCommand } from '../src/agents/commandInterpreter.ts';
 const aircraftId = 'ac-218';
 const snapshot = {
   aircraft: [
-    { id: aircraftId, callsign: 'NVA218' },
+    { id: aircraftId, callsign: 'NVA218', pendingRequest: 'weather:120' },
     { id: 'ac-732', callsign: 'PAC732' },
   ],
 };
@@ -38,6 +38,11 @@ for (const [input, expected] of [
   ['November Victor Alpha two one eight, speed one niner zero knots', [speed]],
   ['fly heading zero niner zero, NVA218', [heading]],
   ['NVA218 descend to six thousand feet and reduce speed to one niner zero knots', [altitude, speed]],
+  ['November Victor Alpha two one eight, weather deviation approved.', [{ type: 'approve-request', aircraftId }]],
+  ['approved as requested, NVA two one eight.', [{ type: 'approve-request', aircraftId }]],
+  ['NVA218, unable to approve the deviation, maintain six thousand feet.', [{ type: 'deny-request', aircraftId }, altitude]],
+  ['NVA218, request denied.', [{ type: 'deny-request', aircraftId }]],
+  ['NVA218, unable.', [{ type: 'deny-request', aircraftId }]],
 ]) {
   test(input, () => expectActions(input, expected));
 }
@@ -46,6 +51,10 @@ for (const input of [
   'NVA218 heading 090 and speed 999 knots',
   'NVA218 speed 190 knots and climb to',
   'NVA218 heading 090, PAC732 descend to 6000 feet',
+  'NVA218, descent approved',
+  'NVA218 approved then denied',
+  'NVA218 approved unless weather improves',
+  'weather deviation approved',
 ]) {
   test('withhold the entire clearance: ' + input, () => {
     const candidate = interpretCommand(input, snapshot);

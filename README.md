@@ -30,6 +30,10 @@ Push-to-talk streams 24 kHz PCM to OpenAI Realtime `gpt-live-transcribe`, displa
 
 Pilot calls are serialized on one radio channel. Starting push-to-talk pauses pilot playback and queued calls; queued transmissions resume afterward. Inworld Router generates pilot responses and `inworld-tts-2-flash` voices them. When the workspace voice catalog is available, VECTOR assigns available English voices across pilot genders and accent metadata. If the catalog exposes limited variety, the assignment is limited to those available voices.
 
+## Answering pilot requests
+
+The flight strip shows the open request and its requested altitude or heading. Hold PTT, name the aircraft, and say "approved as requested", "weather deviation approved", or "unable". Release to send. Approval applies the requested descent or weather heading. An explicit clearance to the requested value also resolves the request. A denial keeps the existing target. Routine requests rotate between runs. The briefing controls how many emergency aircraft start the session.
+
 ## Combined clearances
 
 Address one aircraft and give its heading, altitude, and speed in any order. For example, say “Papa Alpha Charlie seven three two, descend to six thousand feet, maintain one eight zero knots, fly heading zero niner zero.” The pilot reads back the accepted instructions together.

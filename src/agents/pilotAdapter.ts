@@ -66,10 +66,25 @@ export function checkInOptions(a: PilotContext['aircraft']): string[] {
   return ['passing', 'leaving'].map(word => prefix + `${word} ${current} feet, ${trend} to ${target} feet.`);
 }
 
+export function requestLabel(id: string): string {
+  const [kind, detail] = id.split(':');
+  switch (kind) {
+    case 'lower': return 'Lower altitude · ' + detail + ' ft';
+    case 'weather': return 'Weather deviation · HDG ' + detail.padStart(3, '0');
+    case 'emergency': return 'Emergency · ' + detail;
+    case 'priority': return 'Priority · ' + detail;
+    default: return 'Pilot request';
+  }
+}
+
 export function requestOptions(callsign: string, id: string): string[] {
-  const prefix = `Vector Approach, ${callsign}, `;
-  if (id.startsWith('emergency-')) return ['Mayday, Mayday, Mayday. ' + prefix + 'smoke in the cabin, request immediate landing.'];
-  if (id === 'request-priority') return [prefix + 'hydraulic system indication, request priority for landing.',
-    prefix + 'request priority for landing due to a hydraulic system indication.'];
-  return [prefix + 'request priority for landing.'];
+  const [kind, detail] = id.split(':');
+  const prefix = 'Vector Approach, ' + callsign + ', ';
+  switch (kind) {
+    case 'lower': return [prefix + 'request descent to ' + detail + ' feet.'];
+    case 'weather': return [prefix + 'request heading ' + detail.padStart(3, '0') + ' to avoid weather.'];
+    case 'emergency': return ['Mayday, Mayday, Mayday. ' + prefix + detail + ', request immediate landing.'];
+    case 'priority': return [prefix + detail + ', request priority for landing.'];
+    default: return [prefix + 'request priority for landing.'];
+  }
 }

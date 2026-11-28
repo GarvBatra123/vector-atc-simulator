@@ -7,7 +7,7 @@ export type CommandAction =
  | { type:'set-altitude'; aircraftId:string; altitudeFt:number }
  | { type:'set-speed'; aircraftId:string; speedKt:number }
  | { type:'hold'; aircraftId:string; fixId:string }
- | { type:'acknowledge'|'request-clarification'; aircraftId:string };
+ | { type:'acknowledge'|'request-clarification'|'approve-request'|'deny-request'; aircraftId:string };
 export interface CommandResult { status:'accepted'|'rejected'|'clarification-needed'; action?:CommandAction; message:string; reason?:string; }
 export interface SimEvent { id:string; simTimeSec:number; type:string; aircraftId?:string; source:'controller'|'pilot'|'scenario'|'system'; summary:string; data?:Record<string,string|number|boolean|null>; }
 export interface RadioMessage { id:string; simTimeSec:number; speaker:string; aircraftId?:string; direction:'inbound'|'outbound'; text:string; audioState:'none'|'queued'|'playing'|'done'|'failed'; }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, ArrowDown, ArrowUp, AudioLines, Check, ChevronRight, CircleHelp, Clock3, Compass, Crosshair, Mic, Pause, Play, Radio, RotateCcw, Send, Shield, SlidersHorizontal, Volume2, X } from 'lucide-react';
 import { SimulationEngine } from '../engine/SimulationEngine';
 import { interpretCommand } from '../agents/commandInterpreter';
-import { DemoPilotAdapter, requestOptions, checkInOptions } from '../agents/pilotAdapter';
+import { DemoPilotAdapter, requestLabel, requestOptions, checkInOptions } from '../agents/pilotAdapter';
 import { beginRecording, getVoiceProviderStatus, setRadioSuppressed, speakRadio, transcribeAudio, type Recording } from '../audio/voice';
 import { toAviationReadout } from '../audio/phraseology';
 import type { Aircraft, CommandAction, Debrief, PerformanceEvaluation, PilotContext, RadioMessage, SimEvent, SimSnapshot, SimulationDifficulty } from '../shared/contracts';
@@ -71,7 +71,10 @@ export default function App() {
   };
 
   const startScenario = () => {
-    const next = engine.start(approachScenario.id, 24, difficulty, { aircraftCount, emergencyCount });
+    const previousSeed = Number(localStorage.getItem('vector-request-seed') ?? Math.floor(Math.random() * 65536));
+    const seed = Number.isFinite(previousSeed) ? previousSeed + 1 : 1;
+    localStorage.setItem('vector-request-seed', String(seed));
+    const next = engine.start(approachScenario.id, seed, difficulty, { aircraftCount, emergencyCount });
     setSnapshot(next); setEvents(engine.getEvents()); setRadio([]); communicationsRef.current = []; seenEvents.current.clear();
     trackHistory.current.clear();
     setDebrief(null); setEvaluation(null); setEvaluationStatus('idle'); evaluationStarted.current = false; setFeedback(null); setSimMode('live'); setScreen('live');
@@ -185,7 +188,8 @@ export default function App() {
     radioHoldRef.current = true;
     setRadioSuppressed(true);
     try {
-      const candidate = interpretCommand(raw, snapshot);
+      const current = engine.getSnapshot();
+      const candidate = interpretCommand(raw, current);
       setCommand('');
       if (candidate.status !== 'accepted' || !candidate.action) {
         setFeedback({ kind: candidate.status === 'rejected' ? 'bad' : 'info', text: candidate.message });
@@ -194,6 +198,7 @@ export default function App() {
       }
       const actions = candidate.actions ?? [candidate.action];
       const aircraftId = candidate.action.aircraftId;
+      const originalRequest = current.aircraft.find(a => a.id === aircraftId)?.pendingRequest;
       const accepted: CommandAction[] = [];
       let failure;
       for (const action of actions) {
@@ -220,13 +225,20 @@ export default function App() {
               return verb + ' ' + action.altitudeFt + ' feet';
             }
             case 'set-speed': return 'maintain ' + action.speedKt + ' knots';
+            case 'approve-request': {
+              if (originalRequest?.startsWith('weather:')) return 'deviating for weather, heading ' + pad3(aircraft.targetHeadingDeg);
+              if (originalRequest?.startsWith('lower:')) return 'descend and maintain ' + aircraft.targetAltitudeFt + ' feet';
+              return 'priority approved';
+            }
+            case 'deny-request': return 'request denied, roger';
+            case 'request-clarification': return originalRequest ? requestOptions(aircraft.callsign, originalRequest)[0] : 'say again';
             case 'hold': return 'holding at ' + action.fixId;
             default: return 'roger';
           }
         }).join(', ');
         if (!failure) setFeedback({ kind: 'good', text: aircraft.callsign + ': ' + instructions + '.' });
         const reply = await requestPilotReply({ aircraft, scenarioFacts: approachScenario.facts, objective: 'Read back the accepted clearance.', lastControllerMessage: raw.trim() });
-        addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId, direction: 'inbound', text: instructions + ', ' + aircraft.callsign + '.' }, reply.voice, true);
+        addRadio({ simTimeSec: engine.getSnapshot().simTimeSec, speaker: aircraft.callsign, aircraftId, direction: 'inbound', text: accepted.length === 1 && accepted[0].type === 'request-clarification' ? instructions : instructions + ', ' + aircraft.callsign + '.' }, reply.voice, true);
       }
     } finally { radioHoldRef.current = false; setRadioSuppressed(false); }
   };
@@ -333,7 +345,7 @@ export default function App() {
     </main> : screen === 'live' ? <main className="sim-layout">
       <div className="sim-topline"><div><span className="eyebrow">Live exercise</span><h2>Approach Sector <span>01</span></h2></div><div className="session-stats"><div className="stat"><span className="stat-label">Traffic</span><b>{String(snapshot.aircraft.length).padStart(2,'0')}</b></div><div className="stat"><span className="stat-label">Pending</span><b className={snapshot.aircraft.some(a=>a.pendingRequest)?'warning-text':''}>{String(snapshot.aircraft.filter(a=>a.pendingRequest).length).padStart(2,'0')}</b></div><div className="stat"><span className="stat-label">Workload</span><b className={`workload-${snapshot.workload}`}>{snapshot.workload[0].toUpperCase()+snapshot.workload.slice(1)}</b></div></div><div className="sim-controls"><button className="subtle-button" onClick={togglePause}>{simMode === 'live' ? <Pause size={14}/> : <Play size={14}/>} {simMode === 'live' ? 'Pause' : 'Resume'}</button><button className="end-button" onClick={finish}>End session</button></div></div>
       <div className="sim-columns"><section className="radar-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Sector display</span><h3><span className="live-led"/> Radar scope <span className="scope-mode">North · 40 NM</span></h3></div><div className="panel-tools"><span>Sector 01</span><button className="tiny-icon"><SlidersHorizontal size={14}/></button></div></div><div className="radar-wrap"><canvas ref={canvasRef}/><div className="radar-side-tag">N ↑</div></div><div className="radar-footer"><span><i className="legend-track"/> Active track</span><span><i className="legend-request"/> Request pending</span><span className="radar-simtime"><Clock3 size={12}/> {elapsed}</span></div></section>
-      <section className="traffic-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Traffic</span><h3>Flight strips <span className="count-badge">{snapshot.aircraft.length}</span></h3></div><button className="tiny-icon"><ArrowUp size={14}/></button></div><div className="strip-list">{snapshot.aircraft.map((aircraft, index) => <button key={aircraft.id} className={`flight-strip ${selected?.id===aircraft.id?'selected':''} ${aircraft.pendingRequest?'has-request':''}`} onClick={() => {engine.selectAircraft(aircraft.id); setSnapshot(engine.getSnapshot());}}><div className="strip-accent"/><div className="strip-main"><div className="strip-row"><b>{aircraft.callsign}</b><span className={`strip-status status-${aircraft.status}`}>{aircraft.status[0].toUpperCase()+aircraft.status.slice(1)}</span></div><div className="strip-data"><span>HDG <b>{pad3(aircraft.headingDeg)}</b></span><span>ALT <b>{Math.round(aircraft.altitudeFt/100).toString().padStart(3,'0')}</b></span><span>SPD <b>{Math.round(aircraft.speedKt)}</b></span></div><div className="strip-target"><span>Target</span><b>{pad3(aircraft.targetHeadingDeg)}° <i>·</i> {Math.round(aircraft.targetAltitudeFt/100)} <i>·</i> {Math.round(aircraft.targetSpeedKt)} kt</b></div>{aircraft.pendingRequest&&<div className="request-chip"><AlertTriangle size={11}/> Pilot request · priority</div>}</div><span className="strip-index">0{index+1}</span></button>)}</div><div className="selected-card"><span className="panel-kicker">Selected aircraft</span>{selected?<><div className="selected-callsign">{selected.callsign}<span> {selected.id.toUpperCase()}</span></div><div className="selected-detail"><span><Compass size={12}/> {pad3(selected.headingDeg)}°</span><span><ArrowDown size={12}/> {Math.round(selected.altitudeFt).toLocaleString()} ft</span><span><Activity size={12}/> {Math.round(selected.speedKt)} kt</span></div></>:<div className="empty-hint">Select a flight strip to inspect.</div>}</div></section>
+      <section className="traffic-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Traffic</span><h3>Flight strips <span className="count-badge">{snapshot.aircraft.length}</span></h3></div><button className="tiny-icon"><ArrowUp size={14}/></button></div><div className="strip-list">{snapshot.aircraft.map((aircraft, index) => <button key={aircraft.id} className={`flight-strip ${selected?.id===aircraft.id?'selected':''} ${aircraft.pendingRequest?'has-request':''}`} onClick={() => {engine.selectAircraft(aircraft.id); setSnapshot(engine.getSnapshot());}}><div className="strip-accent"/><div className="strip-main"><div className="strip-row"><b>{aircraft.callsign}</b><span className={`strip-status status-${aircraft.status}`}>{aircraft.status[0].toUpperCase()+aircraft.status.slice(1)}</span></div><div className="strip-data"><span>HDG <b>{pad3(aircraft.headingDeg)}</b></span><span>ALT <b>{Math.round(aircraft.altitudeFt/100).toString().padStart(3,'0')}</b></span><span>SPD <b>{Math.round(aircraft.speedKt)}</b></span></div><div className="strip-target"><span>Target</span><b>{pad3(aircraft.targetHeadingDeg)}° <i>·</i> {Math.round(aircraft.targetAltitudeFt/100)} <i>·</i> {Math.round(aircraft.targetSpeedKt)} kt</b></div>{aircraft.pendingRequest&&<div className="request-chip"><AlertTriangle size={11}/> {requestLabel(aircraft.pendingRequest)}</div>}</div><span className="strip-index">0{index+1}</span></button>)}</div><div className="selected-card"><span className="panel-kicker">Selected aircraft</span>{selected?<><div className="selected-callsign">{selected.callsign}<span> {selected.id.toUpperCase()}</span></div><div className="selected-detail"><span><Compass size={12}/> {pad3(selected.headingDeg)}°</span><span><ArrowDown size={12}/> {Math.round(selected.altitudeFt).toLocaleString()} ft</span><span><Activity size={12}/> {Math.round(selected.speedKt)} kt</span></div></>:<div className="empty-hint">Select a flight strip to inspect.</div>}</div></section>
       <section className="radio-panel panel"><div className="panel-heading"><div><span className="panel-kicker">Radio frequency</span><h3><AudioLines size={17}/> Communications</h3></div><div className="connection-state">Inworld pilots {providerStatus.inworldPilot ? 'configured' : 'not configured'} · voice {providerStatus.inworldTts ? 'configured' : 'not configured'}</div></div><div className="radio-feed">{radio.length===0?<div className="empty-radio"><Radio size={22}/><span>Radio traffic will appear here.</span></div>:radio.slice(-4).map(row=><div key={row.id} className={`radio-row ${row.direction}`}><div className="radio-timestamp">{fmtTime(row.simTimeSec)}</div><div className="radio-message"><div className="radio-speaker"><span>{row.direction==='inbound'?'IN':'OUT'}</span>{row.speaker}</div><p>{row.text}</p></div><div className="radio-kind">{row.direction==='inbound'?'PILOT':'YOU'}</div></div>)}</div><div className="radio-composer"><div className="composer-hint"><span>PTT shows live text and sends on release · typed commands use Transmit</span><span>{providerStatus.openaiTranscription ? 'OpenAI speech configured' : 'Speech not configured · type instead'}</span></div><form className="command-form" onSubmit={e=>{e.preventDefault(); void sendCommand();}}><button type="button" disabled={!providerStatus.openaiTranscription || micState==='processing'} className={`mic-button ${micState==='recording'?'recording':''}`} onMouseDown={startMic} onMouseUp={stopMic} onMouseLeave={stopMic} onTouchStart={startMic} onTouchEnd={stopMic} title={providerStatus.openaiTranscription ? 'OpenAI speech configured' : 'OpenAI speech is not configured'}><Mic size={17}/><span>{micState==='recording'?'Recording':micState==='processing'?'Processing':micState==='unavailable'?'Mic unavailable':providerStatus.openaiTranscription?'Push to talk':'Speech unavailable'}</span></button><input value={command} onChange={e=>setCommand(e.target.value)} placeholder="Type a clearance, e.g. NVA218 descend to 4,000 feet" aria-label="Radio command"/><button type="submit" className="send-button" aria-label="Send command"><Send size={16}/><span>Transmit</span></button></form><div className="supported-commands">Quick clearance: <button onClick={()=>setCommand(`${selected?.callsign??'NVA218'} heading 180`)}>Heading</button><button onClick={()=>setCommand(`${selected?.callsign??'NVA218'} descend and maintain 4000 feet`)}>Altitude</button><button onClick={()=>setCommand(`${selected?.callsign??'SKY604'} acknowledge`)}>Acknowledge</button></div>{feedback&&<div className={`feedback feedback-${feedback.kind}`}><span>{feedback.kind==='good'?<Check size={13}/>:feedback.kind==='bad'?<X size={13}/>:<CircleHelp size={13}/>}</span>{feedback.text}<button onClick={()=>setFeedback(null)}><X size={12}/></button></div>}</div></section>
       <details className="events-panel panel"><summary className="events-summary"><span><Activity size={14}/> Event timeline</span><span className="event-summary-preview">{events.length} events · {events.at(-1)?.summary ?? 'No events yet'}</span><ChevronRight size={13}/></summary><div className="event-list">{events.slice(-5).reverse().map(event=><div key={event.id} className="event-row"><span className={`event-mark event-${event.source}`}/><span className="event-time">{fmtTime(event.simTimeSec)}</span><span className="event-text">{event.summary}</span></div>)}</div></details></div>
       <div className="safety-ribbon"><Shield size={13}/> Practice exercise <span>Providers: {providerStatus.mode}</span></div>

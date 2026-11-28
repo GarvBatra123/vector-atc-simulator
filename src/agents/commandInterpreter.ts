@@ -71,6 +71,15 @@ function findAircraft(text: string, aircraft: Aircraft[]): Aircraft | undefined 
 const clarification = (message: string): CommandCandidate => ({ status: 'clarification-needed', message });
 const rejected = (message: string): CommandCandidate => ({ status: 'rejected', message });
 
+// Named responses must describe the outstanding request for this aircraft.
+const requestSubjects: Record<string, string> = {
+  'weather deviation': 'weather', 'deviation': 'weather',
+  'descent': 'lower', 'lower altitude': 'lower',
+};
+const responseSubject = '(request|weather deviation|deviation|descent|lower altitude)';
+const approval = new RegExp(`^(?:${responseSubject}(?: is)? )?approved(?: as requested)?\\b`);
+const denial = new RegExp(`^(?:${responseSubject}(?: is)? denied|unable(?: to approve)?(?: (?:the )?${responseSubject})?|negative|denied)\\b`);
+
 /**
  * Conservative offline parser. It only returns an action when a callsign and a
  * supported command are explicit; the engine remains responsible for validation.
@@ -115,6 +124,17 @@ export function interpretCommand(text: string, snapshot: SimSnapshot): CommandCa
       if (!KNOWN_FIXES.has(fixId)) return rejected(`Unknown fictional holding fix ${fixId}. Use NOVA, KILO, or ORBIT.`);
       action = {type:'hold', aircraftId, fixId};
       description = `hold at ${fixId}`;
+    } else if ((match = remaining.match(approval)) || (match = remaining.match(denial))) {
+      const subject = match[1] ?? match[2];
+      if (subject && requestSubjects[subject] && target.pendingRequest?.split(':')[0] !== requestSubjects[subject]) {
+        return clarification(`Confirm the pending request for ${target.callsign}.`);
+      }
+      const approved = approval.test(match[0]);
+      if (actions.some(previous => previous.type === 'approve-request' || previous.type === 'deny-request')) {
+        return clarification('Give one response to the pending request.');
+      }
+      action = {type: approved ? 'approve-request' : 'deny-request', aircraftId};
+      description = approved ? 'request approved' : 'request denied';
     } else if ((match = remaining.match(/^(?:acknowledged?|roger|wilco)\b/))) {
       action = {type:'acknowledge', aircraftId};
       description = 'acknowledgement recorded';

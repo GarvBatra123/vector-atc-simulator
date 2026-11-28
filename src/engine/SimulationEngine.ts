@@ -1,5 +1,5 @@
 import type { Aircraft, CommandAction, CommandResult, Debrief, SimEvent, SimSnapshot, SimulationDifficulty } from '../shared/contracts';
-import { approachScenario, type ScenarioDefinition } from '../scenarios/approach';
+import { approachScenario, type ScenarioDefinition } from '../scenarios/approach.ts';
 
 const FIXED_STEP = 0.1;
 const MAX_FRAME_DELTA = 0.5;
@@ -14,11 +14,13 @@ const PILOT_CHECK_INS = [
   { atSec: 24, aircraftId: 'ac-732' },
   { atSec: 36, aircraftId: 'ac-411' },
 ] as const;
-const DIFFICULTY_PACING: Record<SimulationDifficulty, { priorityAtSec: number; workloadAtSec: number; extraPriorityAtSec?: number }> = {
-  beginner: { priorityAtSec: 30, workloadAtSec: 60 },
-  standard: { priorityAtSec: 12, workloadAtSec: 35 },
-  advanced: { priorityAtSec: 8, workloadAtSec: 20, extraPriorityAtSec: 45 },
+const DIFFICULTY_PACING = {
+  beginner: { firstRequest: 30, interval: 65, workloadAtSec: 60 },
+  standard: { firstRequest: 12, interval: 47, workloadAtSec: 35 },
+  advanced: { firstRequest: 8, interval: 33, workloadAtSec: 20 },
 };
+const EMERGENCIES = ['smoke in the cabin', 'an engine failure', 'a cargo fire warning', 'loss of cabin pressure'];
+const PRIORITIES = ['a hydraulic system indication', 'a sick passenger', 'a flight control indication'];
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const wrapHeading = (v: number) => ((v % 360) + 360) % 360;
 
@@ -35,8 +37,9 @@ export class SimulationEngine {
   private totalRequests = 0;
   private accepted = 0;
   private rejected = 0;
-  private requestTriggered = false;
-  private extraRequestTriggered = false;
+  private nextRequestSec = 0;
+  private requestIndex = 0;
+  private runSeed = 0;
   private workloadRaised = false;
   private triggeredCheckIns = new Set<string>();
   private finished = false;
@@ -47,7 +50,7 @@ export class SimulationEngine {
 
   start(
     scenarioId = this.scenario.id,
-    _seed = 1,
+    seed = 1,
     difficulty: SimulationDifficulty = 'standard',
     config: { aircraftCount?: number; emergencyCount?: number } = {},
   ): SimSnapshot {
@@ -62,12 +65,14 @@ export class SimulationEngine {
     }));
     this.events = []; this.simTimeSec = 0; this.accumulator = 0;
     this.selectedAircraftId = null; this.handledRequests = 0; this.totalRequests = 0;
-    this.accepted = 0; this.rejected = 0; this.requestTriggered = false; this.extraRequestTriggered = false;
+    this.accepted = 0; this.rejected = 0; this.runSeed = seed >>> 0;
+    this.nextRequestSec = DIFFICULTY_PACING[difficulty].firstRequest; this.requestIndex = 0;
     this.workloadRaised = false; this.triggeredCheckIns.clear(); this.finished = false; this.running = true; this.endReason = null;
     this.emit('scenario-started', 'system', `Started ${this.scenario.title}.`);
-    for (const aircraft of this.aircraft.slice(0, emergencyCount)) {
-      this.triggerPriorityRequest(aircraft.id, `emergency-${aircraft.id}`, 'reports smoke in the cabin, declares an emergency and requests immediate landing.');
-    }
+    this.aircraft.slice(0, emergencyCount).forEach((aircraft, index) => {
+      const reason = EMERGENCIES[(this.runSeed + index) % EMERGENCIES.length];
+      this.issueRequest(aircraft, 'emergency:' + reason, 'reports ' + reason + ' and requests immediate landing.');
+    });
     return this.getSnapshot();
   }
 
@@ -117,9 +122,19 @@ export class SimulationEngine {
       if (!fix) return this.reject(action, 'That fictional fix is not in this scenario.');
       aircraft.status = 'holding'; aircraft.targetHeadingDeg = wrapHeading(Math.atan2(fix.xNm - aircraft.xNm, fix.yNm - aircraft.yNm) * 180 / Math.PI);
       this.acceptedAction(action, aircraft, `Hold at ${action.fixId.toUpperCase()}.`);
+    } else if (action.type === 'approve-request' || action.type === 'deny-request') {
+      if (!aircraft.pendingRequest) return this.reject(action, 'This aircraft has no pending request.');
+      const [kind, value] = aircraft.pendingRequest.split(':');
+      if (action.type === 'approve-request') {
+        if (kind === 'lower') aircraft.targetAltitudeFt = Number(value);
+        if (kind === 'weather') aircraft.targetHeadingDeg = Number(value);
+      }
+      this.resolveRequest(aircraft);
+      this.acceptedAction(action, aircraft, action.type === 'approve-request' ? 'Request approved.' : 'Request denied.');
     } else if (action.type === 'acknowledge') {
       if (!aircraft.pendingRequest) return this.reject(action, 'This aircraft has no pending request.');
-      aircraft.pendingRequest = null; this.handledRequests++;
+      if (/^(lower|weather):/.test(aircraft.pendingRequest)) return this.reject(action, 'Approve, deny, or issue the requested clearance.');
+      this.resolveRequest(aircraft);
       this.acceptedAction(action, aircraft, 'Request acknowledged.');
     } else if (action.type === 'request-clarification') {
       if (!aircraft.pendingRequest) return this.reject(action, 'No pending request to clarify.');
@@ -127,6 +142,10 @@ export class SimulationEngine {
       return { status: 'clarification-needed', action, message: `${aircraft.callsign}: please clarify your request.` };
     } else {
       return this.reject(action, 'Unsupported command type.');
+    }
+    if ((action.type === 'set-altitude' && aircraft.pendingRequest === 'lower:' + action.altitudeFt) ||
+        (action.type === 'set-heading' && aircraft.pendingRequest === 'weather:' + aircraft.targetHeadingDeg)) {
+      this.resolveRequest(aircraft);
     }
     return { status: 'accepted', action, message: `${aircraft.callsign}: ${this.describe(action)}. Pilot readback pending.` };
   }
@@ -197,13 +216,9 @@ export class SimulationEngine {
       if (a && a.status !== 'emergency') this.emit('pilot-check-in', 'pilot', `${a.callsign} checking in, inbound in the assigned sector.`, a.id, { pilotId: a.pilotId, interaction: 'check-in' });
     }
     const pacing = DIFFICULTY_PACING[this.difficulty];
-    if (!this.requestTriggered && this.simTimeSec >= pacing.priorityAtSec) {
-      this.requestTriggered = true;
-      this.triggerPriorityRequest('ac-604', 'request-priority', 'reports a hydraulic system indication and requests priority for landing.');
-    }
-    if (pacing.extraPriorityAtSec !== undefined && !this.extraRequestTriggered && this.simTimeSec >= pacing.extraPriorityAtSec) {
-      this.extraRequestTriggered = true;
-      this.triggerPriorityRequest('ac-732', 'request-priority-2', 'requests priority while inbound to the sector.');
+    if (this.simTimeSec >= this.nextRequestSec) {
+      this.nextRequestSec += pacing.interval;
+      this.scheduleRequest();
     }
     if (!this.workloadRaised && this.simTimeSec >= pacing.workloadAtSec) {
       this.workloadRaised = true; this.emit('workload-increased', 'scenario', `Traffic workload increased at ${this.difficulty} difficulty: monitor outstanding requests.`);
@@ -237,6 +252,8 @@ export class SimulationEngine {
       case 'set-altitude': return `descend or climb to ${action.altitudeFt} feet`;
       case 'set-speed': return `maintain ${action.speedKt} knots`;
       case 'hold': return `hold at ${action.fixId}`;
+      case 'approve-request': return 'request approved';
+      case 'deny-request': return 'request denied';
       case 'acknowledge': return 'request acknowledged';
       case 'request-clarification': return 'clarification requested';
     }
@@ -244,12 +261,35 @@ export class SimulationEngine {
   private acceptedAction(action: CommandAction, a: Aircraft, summary: string): void {
     this.accepted++; this.emit('command-accepted', 'controller', `${a.callsign}: ${summary}`, a.id, { command: action.type });
   }
-  private triggerPriorityRequest(aircraftId: string, requestId: string, message: string): void {
-    const a = this.aircraft.find(candidate => candidate.id === aircraftId);
-    if (!a) return;
+  private scheduleRequest(): void {
+    const available = this.aircraft.filter(a => !a.pendingRequest && a.status !== 'emergency');
+    if (!available.length) return;
+    const index = this.requestIndex++;
+    const a = available[(this.runSeed + index) % available.length];
+    // Start with a routine request. Rotate through both routine types and priority traffic.
+    const kind = (index + this.runSeed % 2) % 3;
+    const lower = Math.floor((Math.min(a.altitudeFt, a.targetAltitudeFt) - 1) / 1000) * 1000;
+    if (kind === 0 && lower >= 1000) {
+      this.issueRequest(a, 'lower:' + lower, 'requests descent to ' + lower + ' feet.');
+    } else if (kind === 2) {
+      const reason = PRIORITIES[(this.runSeed + index) % PRIORITIES.length];
+      this.issueRequest(a, 'priority:' + reason, 'requests priority for landing due to ' + reason + '.');
+    } else {
+      const offset = (this.runSeed + index) % 2 ? 20 : -20;
+      const heading = wrapHeading(Math.round(a.targetHeadingDeg / 5) * 5 + offset);
+      this.issueRequest(a, 'weather:' + heading, 'requests heading ' + String(heading).padStart(3, '0') + ' to avoid weather.');
+    }
+  }
+
+  private resolveRequest(a: Aircraft): void {
+    a.pendingRequest = null;
+    this.handledRequests++;
+  }
+
+  private issueRequest(a: Aircraft, requestId: string, message: string): void {
     this.totalRequests++;
     a.pendingRequest = requestId;
-    this.emit('pilot-request', 'pilot', `${a.callsign} ${message}`, a.id, { requestId });
+    this.emit('pilot-request', 'pilot', a.callsign + ' ' + message, a.id, { requestId });
   }
   private reject(action: CommandAction, reason: string): CommandResult {
     this.rejected++; this.emit('command-rejected', 'controller', reason, action.aircraftId, { command: action.type });

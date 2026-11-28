@@ -50,3 +50,5 @@ Recorded PTT through Electron, live speech recognition and Inworld TTS verified 
 Pilot check-ins and priority requests now use scenario-specific wording based on FAA AIM sections 4-2 and 5-3. Electron radio log verified a descent check-in and hydraulic priority request. Live Inworld compound readback independently transcribed successfully. Build and 13 clearance tests passed.
 
 Verified both pilot request MP3s from a live Inworld Electron session by independent transcription. Smoke-in-cabin distress opens with three Maydays. Ordinary hydraulic priority uses a plain request. Emergency aircraft skip scheduled routine check-ins.
+
+Verified rotating routine, priority and emergency calls, grant/deny handling and matching explicit clearances. Production build and 27 tests passed. Electron recorded PTT accepted SKY604 weather deviation approval, set heading 245, and returned independently transcribed Inworld audio. The readback used local wording when the pilot text provider returned empty.
