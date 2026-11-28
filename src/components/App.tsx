@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, ArrowDown, ArrowUp, AudioLines, Check, ChevronRight, CircleHelp, Clock3, Compass, Crosshair, Mic, Pause, Play, Radio, RotateCcw, Send, Shield, SlidersHorizontal, Volume2, X } from 'lucide-react';
 import { SimulationEngine } from '../engine/SimulationEngine';
-import { interpretCommand } from '../agents/commandInterpreter';
+import { interpretCommand, requestIntentContext } from '../agents/commandInterpreter';
 import { DemoPilotAdapter, requestLabel, requestOptions, checkInOptions } from '../agents/pilotAdapter';
 import { beginRecording, cancelRadioPlayback, getVoiceProviderStatus, setRadioSuppressed, speakRadio, transcribeAudio, type Recording } from '../audio/voice';
 import { toAviationReadout } from '../audio/phraseology';
@@ -223,7 +223,20 @@ export default function App() {
     reserveController();
     try {
       const current = engine.getSnapshot();
-      const candidate = interpretCommand(raw, current);
+      let candidate = interpretCommand(raw, current);
+      if (candidate.status === 'clarification-needed' && window.vectorBridge?.interpretRequest) {
+        const context = requestIntentContext(raw, current);
+        if (context) {
+          const intent = await window.vectorBridge.interpretRequest(context).catch(() => 'clarify');
+          const latest = engine.getSnapshot();
+          if (session !== radioSession.current || !latest.running) return;
+          const target = latest.aircraft.find(a => a.callsign === context.callsign);
+          if (target?.pendingRequest === context.pendingRequest && target.targetHeadingDeg === context.targetHeadingDeg &&
+              target.targetAltitudeFt === context.targetAltitudeFt && (intent === 'approve' || intent === 'deny')) {
+            candidate = interpretCommand(context.callsign + (intent === 'deny' ? ' unable' : ' approved as requested'), latest);
+          }
+        }
+      }
       setCommand('');
       if (candidate.status !== 'accepted' || !candidate.action) {
         setFeedback({ kind: candidate.status === 'rejected' ? 'bad' : 'info', text: candidate.message });

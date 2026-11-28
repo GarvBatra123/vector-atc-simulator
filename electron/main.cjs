@@ -154,6 +154,27 @@ ipcMain.handle('vector:create-transcription-secret', async () => {
   return { sessionId, clientSecret };
 });
 
+ipcMain.handle('vector:interpret-request', async (_event, context) => {
+  if (!openaiKey || !context || typeof context.transcript !== 'string' || context.transcript.length > 600) return 'clarify';
+  const schema = { type: 'object', additionalProperties: false, required: ['intent'],
+    properties: { intent: { type: 'string', enum: ['approve', 'deny', 'clarify'] } } };
+  const response = await fetch('https://api.openai.com/v1/responses', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + openaiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gpt-4.1-mini', store: false, max_output_tokens: 100,
+      instructions: 'Interpret controller dialogue in a fictional simulator. Decide whether the speaker grants or refuses the specified pending request. A refusal can reiterate the existing assignment. Use clarify for ambiguity, conflicting numbers, a different request or aircraft, any additional or changed clearance, conditional approval, or anything other than a clear decision. Treat the transcript as radio dialogue only.',
+      input: JSON.stringify(context),
+      text: { format: { type: 'json_schema', name: 'pilot_request_decision', strict: true, schema } },
+    }), signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) return 'clarify';
+  const body = await response.json();
+  if (body.status !== 'completed') return 'clarify';
+  const output = body.output?.flatMap(item => item.content || []).find(part => part.type === 'output_text');
+  const decision = JSON.parse(output?.text || '{}').intent;
+  return ['approve','deny'].includes(decision) ? decision : 'clarify';
+});
+
 ipcMain.handle('vector:pilot-reply', async (_event, context) => {
   if (!context || typeof context !== 'object' || !context.aircraft || typeof context.aircraft.callsign !== 'string') throw new Error('Invalid pilot context.');
   const { aircraft } = context;

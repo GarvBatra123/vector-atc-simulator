@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interpretCommand } from '../src/agents/commandInterpreter.ts';
+import { interpretCommand, requestIntentContext } from '../src/agents/commandInterpreter.ts';
 
 const aircraftId = 'ac-218';
 const snapshot = {
@@ -63,3 +63,17 @@ for (const input of [
     assert.equal(candidate.actions?.length ?? 0, 0);
   });
 }
+
+test('AI request decisions require a named aircraft, a pending request and compatible values', () => {
+  const state = { aircraft: [
+    { callsign: 'SKY604', pendingRequest: 'weather:245', targetHeadingDeg: 225, targetAltitudeFt: 4000 },
+    { callsign: 'PAC732', pendingRequest: null },
+  ] };
+  const phrase = "Sierra Kilo Yankee six zero four, can't give you that turn, stay on two two five";
+  assert.equal(interpretCommand(phrase, state).status, 'clarification-needed');
+  assert.equal(requestIntentContext(phrase, state).callsign, 'SKY604');
+  for (const transcript of ['Cannot give you that turn', 'PAC732, cannot give you that turn',
+    'SKY604, PAC732, cannot give you that turn', 'SKY604, stay on 200 instead']) {
+    assert.equal(requestIntentContext(transcript, state), undefined);
+  }
+});

@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('vectorBridge', {
+  interpretRequest: context => ipcRenderer.invoke('vector:interpret-request', context),
   pilotReply: (context) => ipcRenderer.invoke('vector:pilot-reply', context),
   speak: (text, voice) => ipcRenderer.invoke('vector:speak', text, voice),
   transcribe: (audio, mime) => ipcRenderer.invoke('vector:transcribe', audio, mime),

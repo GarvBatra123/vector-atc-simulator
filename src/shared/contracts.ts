@@ -17,7 +17,12 @@ export interface PilotContext { acceptedReadback?:string; radioOptions?:string[]
 export interface PilotReply { text:string; voice?:string; provider:'demo'|'inworld'; }
 export interface CommandCandidate { status:'accepted'|'clarification-needed'|'rejected'; action?:CommandAction; message:string; }
 export type VoiceState='idle'|'recording'|'processing'|'error';
+export interface RequestIntentContext {
+  transcript: string; callsign: string; pendingRequest: string; targetHeadingDeg: number; targetAltitudeFt: number;
+}
+export type RequestIntent = 'approve' | 'deny' | 'clarify';
 export interface VectorBridge {
+  interpretRequest(context: RequestIntentContext): Promise<RequestIntent>;
   pilotReply(context:PilotContext):Promise<PilotReply>;
   speak(text:string, voice?:string):Promise<{audioBase64:string;mimeType:string}|null>;
   transcribe(audioBase64:string,mimeType:string):Promise<string>;

@@ -59,6 +59,18 @@ function normalizeSpokenNumbers(text: string): string {
     return String(total + group + Number(digitRun));
   });
 }
+export function requestIntentContext(transcript: string, snapshot: SimSnapshot) {
+  const normalized = normalizeSpokenNumbers(normalizeSpokenCallsigns(transcript, snapshot.aircraft));
+  const aircraft = findAircraft(normalized, snapshot.aircraft);
+  if (!aircraft?.pendingRequest) return;
+  const { callsign, pendingRequest, targetHeadingDeg, targetAltitudeFt } = aircraft;
+  const numbers = normalized.toUpperCase().replaceAll(callsign, '').match(/\d+/g) ?? [];
+  const [kind, requested] = pendingRequest.split(':');
+  const current = kind === 'weather' ? targetHeadingDeg : kind === 'lower' ? targetAltitudeFt : NaN;
+  if (numbers.some(number => Number(number) !== current && Number(number) !== Number(requested))) return;
+  return { callsign, pendingRequest, targetHeadingDeg, targetAltitudeFt, transcript };
+}
+
 function findAircraft(text: string, aircraft: Aircraft[]): Aircraft | undefined {
   const upper = text.toUpperCase();
   const matches = aircraft.filter((item) => {
