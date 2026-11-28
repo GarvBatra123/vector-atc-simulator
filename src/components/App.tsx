@@ -264,7 +264,10 @@ export default function App() {
               if (originalRequest?.startsWith('lower:')) return 'descend and maintain ' + aircraft.targetAltitudeFt + ' feet';
               return 'priority approved';
             }
-            case 'deny-request': return originalRequest?.startsWith('lower:') ? 'request denied, maintaining ' + aircraft.targetAltitudeFt + ' feet' : 'request denied, roger';
+            case 'deny-request':
+              if (originalRequest?.startsWith('weather:')) return 'request denied, maintaining heading ' + pad3(aircraft.targetHeadingDeg);
+              if (originalRequest?.startsWith('lower:')) return 'request denied, maintaining ' + aircraft.targetAltitudeFt + ' feet';
+              return 'request denied, roger';
             case 'request-clarification': return originalRequest ? requestOptions(aircraft.callsign, originalRequest)[0] : 'say again';
             case 'hold': return 'holding at ' + action.fixId;
             default: return 'roger';
