@@ -2,6 +2,12 @@
 
 VECTOR is an Electron and React ATC workload simulator. The simulation engine owns aircraft state, commands, events, and scoring. AI providers generate pilot dialogue, speech transcription, voice playback, and an explanatory debrief; they cannot alter simulation state.
 
+## Screenshots
+
+![Live radar with four aircraft, flight strips and pilot communications](docs/screenshots/live-radar.png)
+
+![Scenario briefing with difficulty, aircraft and emergency settings](docs/screenshots/scenario-briefing.png)
+
 ## Run
 
 ```powershell
