@@ -134,3 +134,5 @@ html,body,#root,.vector-shell{height:100%;min-height:0}body{min-width:0;overflow
 @media (max-height: 720px) {
   .sim-layout .sim-columns { grid-template-rows: minmax(0, 1fr) clamp(165px, 31vh, 210px); }
 }
+.scope-range { display: flex; align-items: center; gap: 6px; font: 11px "Segoe UI", sans-serif; color: #b3bdb9; }
+.scope-range select { background: #232a29; border: 1px solid #48524e; color: #dce2df; padding: 3px 4px; font: inherit; }
