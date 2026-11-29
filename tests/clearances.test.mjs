@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { interpretCommand, requestIntentContext } from '../src/agents/commandInterpreter.ts';
 
 const aircraftId = 'ac-218';
+import { toAviationReadout } from '../src/audio/phraseology.ts';
 const snapshot = {
   aircraft: [
     { id: aircraftId, callsign: 'NVA218', pendingRequest: 'weather:120' },
@@ -76,4 +77,29 @@ test('AI request decisions require a named aircraft, a pending request and compa
     'SKY604, PAC732, cannot give you that turn', 'SKY604, stay on 200 instead']) {
     assert.equal(requestIntentContext(transcript, state), undefined);
   }
+});
+
+test('runway clearances work in written and spoken form', () => {
+  for (const [text, runwayId] of [
+    ['NVA218, runway 09, cleared to land', '09'],
+    ['November Victor Alpha two one eight, cleared to land on runway two seven', '27'],
+    ['NVA218 cleared to land, runway zero niner', '09'],
+  ]) {
+    assert.deepEqual(interpretCommand(text, snapshot).action, { type: 'clear-to-land', aircraftId, runwayId });
+  }
+  assert.equal(toAviationReadout('cleared to land runway 09, NVA218.'),
+    'cleared to land runway zero niner, November Victor Alpha two one eight.');
+  for (const text of ['NVA218 runway 09', 'NVA218 cleared to land', 'NVA218 cleared to land runway 19',
+    'NVA218 runway 09 left cleared to land', 'NVA218 cancel landing clearance']) {
+    assert.equal(interpretCommand(text, snapshot).action, undefined);
+    assert.equal(requestIntentContext(text, snapshot), undefined);
+  }
+  assert.deepEqual(interpretCommand('NVA218 descend to zero feet', snapshot).action,
+    { type: 'set-altitude', aircraftId, altitudeFt: 0 });
+});
+
+test('a runway clearance resolves only against the active sector', () => {
+  const alternate = { ...snapshot, airspace: { runways: [{ id: '18' }] } };
+  assert.equal(interpretCommand('NVA218 runway 18 cleared to land', alternate).action?.runwayId, '18');
+  assert.equal(interpretCommand('NVA218 runway 09 cleared to land', alternate).status, 'rejected');
 });

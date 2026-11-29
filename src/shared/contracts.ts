@@ -1,8 +1,10 @@
+import type { AirspaceSector } from '../scenarios/airspace';
 export type AircraftStatus = 'arriving' | 'approach' | 'holding' | 'landed' | 'emergency';
 export type SimulationDifficulty = 'beginner' | 'standard' | 'advanced';
-export interface Aircraft { id:string; callsign:string; xNm:number; yNm:number; headingDeg:number; altitudeFt:number; speedKt:number; targetHeadingDeg:number; targetAltitudeFt:number; targetSpeedKt:number; status:AircraftStatus; priority:number; pilotId:string; pendingRequest:string|null; }
-export interface SimSnapshot { scenarioId:string; running:boolean; simTimeSec:number; aircraft:Aircraft[]; selectedAircraftId:string|null; workload:'low'|'medium'|'high'; score:number; }
+export interface Aircraft { landingRunway?:string; id:string; callsign:string; xNm:number; yNm:number; headingDeg:number; altitudeFt:number; speedKt:number; targetHeadingDeg:number; targetAltitudeFt:number; targetSpeedKt:number; status:AircraftStatus; priority:number; pilotId:string; pendingRequest:string|null; }
+export interface SimSnapshot { airspace:AirspaceSector; scenarioId:string; running:boolean; simTimeSec:number; aircraft:Aircraft[]; selectedAircraftId:string|null; workload:'low'|'medium'|'high'; score:number; }
 export type CommandAction =
+ | { type:'clear-to-land'; aircraftId:string; runwayId:string }
  | { type:'set-heading'; aircraftId:string; headingDeg:number }
  | { type:'set-altitude'; aircraftId:string; altitudeFt:number }
  | { type:'set-speed'; aircraftId:string; speedKt:number }

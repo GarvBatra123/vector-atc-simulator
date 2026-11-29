@@ -1,4 +1,5 @@
 import type { Aircraft, CommandAction, CommandCandidate, SimSnapshot } from '../shared/contracts';
+import { DEFAULT_AIRSPACE } from '../scenarios/airspace.ts';
 
 const KNOWN_FIXES = new Set(['NOVA', 'KILO', 'ORBIT']);
 const PHONETIC: Record<string, string> = { A:'alpha',B:'bravo',C:'charlie',D:'delta',E:'echo',F:'foxtrot',G:'golf',H:'hotel',I:'india',J:'juliett',K:'kilo',L:'lima',M:'mike',N:'november',O:'oscar',P:'papa',Q:'quebec',R:'romeo',S:'sierra',T:'tango',U:'uniform',V:'victor',W:'whiskey',X:'x-ray',Y:'yankee',Z:'zulu' };
@@ -61,6 +62,7 @@ function normalizeSpokenNumbers(text: string): string {
 }
 export function requestIntentContext(transcript: string, snapshot: SimSnapshot) {
   const normalized = normalizeSpokenNumbers(normalizeSpokenCallsigns(transcript, snapshot.aircraft));
+  if (/\b(?:runway|land|landing)\b/i.test(normalized)) return;
   const aircraft = findAircraft(normalized, snapshot.aircraft);
   if (!aircraft?.pendingRequest) return;
   const { callsign, pendingRequest, targetHeadingDeg, targetAltitudeFt } = aircraft;
@@ -128,9 +130,15 @@ export function interpretCommand(text: string, snapshot: SimSnapshot): CommandCa
     } else if ((match = remaining.match(/^(?:(?:climb|descend)(?:\s+(?:to|and)\s+maintain|\s+to)?|maintain|(?:set\s+)?altitude(?:\s+(?:to|of))?)\s+(?:an?\s+altitude\s+of\s+)?(flight\s+level\s+|fl\s*)?(\d+)\b(?:\s*(?:feet|ft)\b)?/)) ||
                (match = remaining.match(/^(flight\s+level\s+|fl\s*)(\d+)\b/))) {
       const altitudeFt = Number(match[2]) * (match[1] ? 100 : 1);
-      if (altitudeFt < 1000 || altitudeFt > 12000) return rejected('Altitude must be between 1,000 and 12,000 feet.');
+      if (altitudeFt > 12000) return rejected('Altitude must be between 0 and 12,000 feet.');
       action = {type:'set-altitude', aircraftId, altitudeFt};
       description = `altitude ${altitudeFt.toLocaleString('en-US')} feet`;
+    } else if ((match = remaining.match(/^(?:(?:cleared\s+to\s+)?land(?:\s+on)?[\s,]+runway\s+(\d{1,2})\b|runway\s+(\d{1,2})[\s,]+cleared\s+to\s+land\b)/))) {
+      const runwayId = (match[1] ?? match[2]).padStart(2, '0');
+      const { runways } = snapshot.airspace ?? DEFAULT_AIRSPACE;
+      if (!runways.some(runway => runway.id === runwayId)) return rejected(`Unknown runway ${runwayId}. Available runways: ${runways.map(runway => runway.id).join(', ')}.`);
+      action = { type: 'clear-to-land', aircraftId, runwayId };
+      description = `cleared to land runway ${runwayId}`;
     } else if ((match = remaining.match(/^hold(?:\s+at|\s+over)?\s+([a-z0-9-]+)\b/))) {
       const fixId = match[1].toUpperCase();
       if (!KNOWN_FIXES.has(fixId)) return rejected(`Unknown fictional holding fix ${fixId}. Use NOVA, KILO, or ORBIT.`);
