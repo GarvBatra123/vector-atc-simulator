@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { speakRadio, setRadioSuppressed, cancelRadioPlayback } from '../src/audio/voice.ts';
 
-function fakeRadio(t, delayFirst) {
+function fakeRadio(t, delayFirst, captionWords) {
   const events = [];
   const players = [];
   let finishFirstSynthesis;
@@ -15,13 +15,14 @@ function fakeRadio(t, delayFirst) {
           first = false;
           await new Promise(resolve => { finishFirstSynthesis = resolve; });
         }
-        return { mimeType: 'audio/mpeg', audioBase64: Buffer.from(text).toString('base64') };
+        return { mimeType: 'audio/mpeg', audioBase64: Buffer.from(text).toString('base64'), captionWords };
       },
     },
   };
   globalThis.Audio = class extends EventTarget {
     constructor(src) {
       super();
+      this.currentTime = 0;
       this.text = Buffer.from(src.split(',')[1], 'base64').toString();
     }
     async play() {
@@ -105,4 +106,35 @@ test('a muted routine is still logged after the audible readback finishes', asyn
   await Promise.all([routine, reply]);
   assert.equal(players.length, 1);
   assert.equal(events.at(-1), 'log PAC732 check-in');
+});
+
+test('pilot words follow the media clock and preserve Inworld spacing and punctuation', async t => {
+  const { players } = fakeRadio(t, false, [
+    { word: 'November', startSeconds: 0 },
+    { word: ' ', startSeconds: 0.41 },
+    { word: 'Victor', startSeconds: 0.41 },
+    { word: '.', startSeconds: 0.77 },
+  ]);
+  let frame;
+  globalThis.requestAnimationFrame = callback => { frame = callback; return 1; };
+  globalThis.cancelAnimationFrame = () => { frame = undefined; };
+  t.after(() => { delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame; });
+  const captions = [];
+  const played = speakRadio('November Victor.', undefined, true, undefined, false,
+    (text, complete) => captions.push([text, complete]));
+  await nextTurn();
+  assert.deepEqual(captions, [['November', false]]);
+  players[0].currentTime = 0.40;
+  frame();
+  frame();
+  assert.equal(captions.length, 1);
+  players[0].currentTime = 0.41;
+  frame();
+  assert.deepEqual(captions.at(-1), ['November Victor', false]);
+  players[0].currentTime = 0.77;
+  frame();
+  assert.deepEqual(captions.at(-1), ['November Victor.', false]);
+  players[0].end();
+  assert.equal(await played, true);
+  assert.deepEqual(captions.at(-1), ['November Victor.', true]);
 });

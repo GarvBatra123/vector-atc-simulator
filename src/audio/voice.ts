@@ -1,3 +1,5 @@
+import type { CaptionWord } from '../shared/contracts';
+
 export interface Recording {
   startedAt: number;
   stop(): Promise<{ audioBase64: string; mimeType: string; transcript?: string }>;
@@ -22,6 +24,7 @@ export async function beginRecording(deviceId?: string, onState?: (state: 'recor
     throw new Error('Microphone recording is unavailable. Use the text command box.');
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { deviceId: { exact: deviceId } } : true });
+  const startedAt = performance.now();
   const recorder = new MediaRecorder(stream);
   const chunks: BlobPart[] = [];
   recorder.addEventListener('dataavailable', (event) => {
@@ -68,7 +71,7 @@ export async function beginRecording(deviceId?: string, onState?: (state: 'recor
     await new Promise<void>((resolve, reject) => {
       const timeout = window.setTimeout(() => reject(new Error('Realtime connection timed out')), 8000);
       socket.onopen = () => {
-        socket.send(JSON.stringify({ type: 'session.update', session: { type: 'transcription', audio: { input: { format: { type: 'audio/pcm', rate: 24000 }, transcription: { model: 'gpt-live-transcribe', prompt: 'ATC radio command with callsigns NVA218, SKY604, PAC732, MER411. Preserve the exact callsign letters and digits. Aviation number words may include tree, fower, fife, and niner.' }, turn_detection: null } } } }));
+        socket.send(JSON.stringify({ type: 'session.update', session: { type: 'transcription', audio: { input: { format: { type: 'audio/pcm', rate: 24000 }, transcription: { model: 'gpt-live-transcribe', delay: 'low', prompt: 'ATC radio command with callsigns NVA218, SKY604, PAC732, MER411. Preserve the exact callsign letters and digits. Aviation number words may include tree, fower, fife, and niner.' }, turn_detection: null } } } }));
       };
       socket.onmessage = (event) => {
         let payload: { type?: string; delta?: string; transcript?: string; error?: { message?: string } };
@@ -105,7 +108,7 @@ export async function beginRecording(deviceId?: string, onState?: (state: 'recor
     audioContext = null;
   }
   return {
-    startedAt: performance.now(),
+    startedAt,
     stop: async () => {
       if (recorder.state === 'inactive') {
         close();
@@ -132,8 +135,8 @@ export async function beginRecording(deviceId?: string, onState?: (state: 'recor
           liveSocket.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
           transcript = await Promise.race([liveFinalTranscript, new Promise<string>((_, reject) => window.setTimeout(() => reject(new Error('Realtime transcription timed out')), 8000))]);
         } catch { /* batch transcription remains available as a fallback */ }
-        liveSocket.close(); liveSocket = null;
       }
+      liveSocket?.close(); liveSocket = null;
       return { ...(await recordedAudio), ...(transcript?.trim() ? { transcript: transcript.trim() } : {}) };
     },
     cancel: () => {
@@ -175,7 +178,9 @@ function addSquelch(context: AudioContext, destination: AudioNode): void {
   source.start();
 }
 
+type CaptionListener = (visibleText: string, complete: boolean) => void;
 type Item = {
+  onCaption?: CaptionListener;
   text: string; voice?: string; readback: boolean; silent: boolean; onStart?: () => void;
   audio?: ReturnType<NonNullable<Window['vectorBridge']>['speak']>;
   resolve: (played: boolean) => void;
@@ -190,7 +195,7 @@ function publish(item: Item): void {
   notify?.();
 }
 
-async function playRadioAudio(player: HTMLAudioElement, item: Item, signal: AbortSignal): Promise<void> {
+async function playRadioAudio(player: HTMLAudioElement, item: Item, signal: AbortSignal, words?: CaptionWord[]): Promise<void> {
   const context = window.AudioContext ? new window.AudioContext() : null;
   try {
     if (context) {
@@ -209,14 +214,28 @@ async function playRadioAudio(player: HTMLAudioElement, item: Item, signal: Abor
     }
     if (signal.aborted) return;
     await new Promise<void>((resolve, reject) => {
+      let frame = 0;
+      let shown = 0;
+      let caption = '';
+      const updateCaption = () => {
+        if (signal.aborted || !words?.length || !item.onCaption) return;
+        const previous = shown;
+        while (shown < words.length && words[shown].startSeconds <= player.currentTime) {
+          const word = words[shown++].word;
+          caption += word; // Inworld alignment includes spaces and punctuation.
+        }
+        if (shown !== previous) item.onCaption(caption, false);
+        if (shown < words.length) frame = requestAnimationFrame(updateCaption);
+      };
       const finish = (error?: Error) => {
+        if (frame) cancelAnimationFrame(frame);
         player.removeEventListener('playing', started);
         player.removeEventListener('ended', ended);
         player.removeEventListener('error', failed);
         signal.removeEventListener('abort', interrupted);
         if (error) reject(error); else resolve();
       };
-      const started = () => { if (!signal.aborted) publish(item); };
+      const started = () => { if (!signal.aborted) { publish(item); updateCaption(); } };
       const ended = () => { if (context) addSquelch(context, context.destination); finish(); };
       const failed = () => finish(new Error('Audio playback failed'));
       const interrupted = () => { player.pause(); finish(); };
@@ -240,7 +259,7 @@ async function playTransmission(item: Item, signal: AbortSignal): Promise<boolea
       const audio = await item.audio;
       if (signal.aborted) return false;
       if (audio) {
-        await playRadioAudio(new Audio(`data:${audio.mimeType};base64,${audio.audioBase64}`), item, signal);
+        await playRadioAudio(new Audio(`data:${audio.mimeType};base64,${audio.audioBase64}`), item, signal, audio.captionWords);
         return !signal.aborted;
       }
     } catch { /* Try the local voice if provider playback fails. */ }
@@ -259,6 +278,11 @@ async function playTransmission(item: Item, signal: AbortSignal): Promise<boolea
     };
     const interrupted = () => { window.speechSynthesis.cancel(); finish(false); };
     utterance.onstart = () => { if (!signal.aborted) publish(item); };
+    utterance.onboundary = event => {
+      if (signal.aborted || event.name !== 'word') return;
+      const length = event.charLength || item.text.slice(event.charIndex).match(/^\S+/)?.[0].length || 0;
+      item.onCaption?.(item.text.slice(0, event.charIndex + length), false);
+    };
     utterance.onend = () => finish(true);
     utterance.onerror = () => finish(false);
     signal.addEventListener('abort', interrupted, { once: true });
@@ -274,6 +298,7 @@ function drainRadioQueue(): void {
   void playTransmission(item, controller.signal).catch(() => false).then(played => {
     if (controller.signal.aborted) return;
     publish(item); // Deliver muted and unplayable calls in their reserved log slot.
+    item.onCaption?.(item.text, true);
     item.resolve(played);
     active = null;
     drainRadioQueue();
@@ -304,10 +329,10 @@ export function setRadioSuppressed(hold: boolean): void {
   if (!hold) drainRadioQueue();
 }
 
-export function speakRadio(text: string, voice?: string, readback = false, onStart?: () => void, silent = false): Promise<boolean> {
+export function speakRadio(text: string, voice?: string, readback = false, onStart?: () => void, silent = false, onCaption?: CaptionListener): Promise<boolean> {
   return new Promise(resolve => {
     const firstRoutine = readback ? radioQueue.findIndex(item => !item.readback) : -1;
-    const item = { text, voice, readback, onStart, silent, resolve };
+    const item = { text, voice, readback, onStart, silent, onCaption, resolve };
     if (firstRoutine < 0) radioQueue.push(item);
     else radioQueue.splice(firstRoutine, 0, item);
     drainRadioQueue();

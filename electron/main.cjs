@@ -233,10 +233,17 @@ ipcMain.handle('vector:speak', async (_event, text, voice) => {
   if (typeof text !== 'string' || text.length < 1 || text.length > 1800) throw new Error('TTS text is invalid or too long.');
   const voiceId = await resolveVoiceId(voice);
   const result = await inworldFetch('https://api.inworld.ai/tts/v1/voice', {
-    text: text.replace(/\bfower\b/gi, 'four'), voiceId, modelId: 'inworld-tts-2-flash', audioConfig: { audioEncoding: 'MP3' }, deliveryMode: 'BALANCED',
+    text: text.replace(/\bfower\b/gi, 'four'), voiceId, modelId: 'inworld-tts-2-flash', timestampType: 'WORD', audioConfig: { audioEncoding: 'MP3' }, deliveryMode: 'BALANCED',
   });
   if (typeof result.audioContent !== 'string' || !result.audioContent) throw new Error('Inworld returned no audio.');
-  return { audioBase64: result.audioContent, mimeType: 'audio/mpeg' };
+  const alignment = result.timestampInfo?.wordAlignment;
+  const starts = alignment?.wordStartTimeSeconds;
+  const words = alignment?.words;
+  const valid = Array.isArray(starts) && Array.isArray(words) && starts.length === words.length &&
+    words.every((word, i) => typeof word === 'string' && Number.isFinite(starts[i]) && starts[i] >= 0 &&
+      (i === 0 || starts[i] >= starts[i - 1]));
+  const captionWords = valid ? words.map((word, i) => ({ word, startSeconds: starts[i] })) : [];
+  return { audioBase64: result.audioContent, mimeType: 'audio/mpeg', captionWords };
 });
 
 ipcMain.handle('vector:transcribe', async (_event, audioBase64, mimeType = 'audio/webm') => {

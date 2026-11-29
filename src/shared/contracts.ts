@@ -21,10 +21,11 @@ export interface RequestIntentContext {
   transcript: string; callsign: string; pendingRequest: string; targetHeadingDeg: number; targetAltitudeFt: number;
 }
 export type RequestIntent = 'approve' | 'deny' | 'clarify';
+export interface CaptionWord { word:string; startSeconds:number; }
 export interface VectorBridge {
   interpretRequest(context: RequestIntentContext): Promise<RequestIntent>;
   pilotReply(context:PilotContext):Promise<PilotReply>;
-  speak(text:string, voice?:string):Promise<{audioBase64:string;mimeType:string}|null>;
+  speak(text:string, voice?:string):Promise<{audioBase64:string;mimeType:string;captionWords?:CaptionWord[]}|null>;
   transcribe(audioBase64:string,mimeType:string):Promise<string>;
   createTranscriptionSecret():Promise<{sessionId:string;clientSecret:string}>;
   evaluatePerformance(debrief:Debrief, communications:RadioMessage[]):Promise<PerformanceEvaluation>;

@@ -73,3 +73,64 @@ html,body,#root,.vector-shell{height:100%;min-height:0}body{min-width:0;overflow
 @media(max-height:820px){.briefing-page{padding-top:12px;padding-bottom:8px}.briefing-page .briefing-kicker{margin-bottom:12px}.briefing-page .briefing-grid{gap:32px}.briefing-page .briefing-scope{height:clamp(230px,37vh,320px)}.briefing-page .briefing-copy h1{font-size:clamp(34px,3.4vw,46px);margin:10px 0}.briefing-page .mission-card{margin:12px 0}.briefing-page .briefing-footer{margin-top:8px}}
 
 .vector-shell:has(.debrief-page){height:100dvh;min-height:0;overflow:hidden}.vector-shell .debrief-page{min-height:0;flex:1 1 0;overflow-y:auto;justify-content:flex-start;display:block;scrollbar-gutter:stable}.debrief-home{display:block;margin:0 0 12px}.debrief-page .debrief-card{margin-inline:auto}
+
+/* Workstation layout: one scope above a shared radio transcript. */
+.vector-shell:has(.sim-layout) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+.vector-shell:has(.sim-layout) > :is(header, footer) { flex: none; }
+.vector-shell > .sim-layout {
+  flex: 1;
+  height: auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 6px 14px 8px;
+}
+.sim-topline .eyebrow, .sim-layout > .safety-ribbon { display: none; }
+.sim-layout .sim-columns {
+  grid-template-areas: "radar traffic" "radio radio";
+  grid-template-columns: minmax(0, 2.15fr) minmax(270px, 1fr);
+  grid-template-rows: minmax(0, 1fr) clamp(195px, 31vh, 390px);
+}
+.traffic-dock {
+  grid-area: traffic;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.traffic-dock .traffic-panel { flex: 1; }
+.traffic-dock .events-panel { flex: none; max-height: 36%; }
+.traffic-dock .strip-index { display: none; }
+.sim-columns .radio-panel {
+  padding: 0;
+  border-right: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+.radio-panel > :is(.panel-heading, .radio-composer) { flex: none; }
+.radio-panel .radio-feed { flex: 1; max-height: none; min-height: 0; overflow-y: auto; }
+.radio-feed .radio-row {
+  grid-template-columns: 44px minmax(0, 1fr) 48px;
+  align-items: baseline;
+  padding: 5px 8px;
+}
+.radio-feed .radio-message {
+  display: grid;
+  grid-template-columns: minmax(90px, 9ch) minmax(0,1fr);
+  align-items: baseline;
+  gap: 10px;
+}
+.radio-feed .radio-message p { margin: 0; font-size: 14px; line-height: 1.45; }
+.radio-feed .live-caption { background: #263337; }
+.briefing-page .briefing-grid {
+  grid-template-columns: minmax(0, 720px);
+  align-content: center;
+  justify-content: center;
+}
+.briefing-page .briefing-copy { width: 100%; }
+@media (max-height: 720px) {
+  .sim-layout .sim-columns { grid-template-rows: minmax(0, 1fr) clamp(165px, 31vh, 210px); }
+}

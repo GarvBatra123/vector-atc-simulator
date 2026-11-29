@@ -64,3 +64,5 @@ Verified weather denial with recorded PTT: SKY604 requested 245, received unable
 Verified AI interpretation of a recorded conversational refusal: SKY604 asked for 245, the controller said they could not give that turn and to stay on 225, OpenAI returned deny, and Inworld generated and voiced the next logged/audible readback with heading 225 and the phonetic callsign. Build and 31 tests passed.
 
 Delayed provider-status test: raw Inworld response IDs matched both SKY604 radio entries. Recorded PTT conversational approval turned actual and assigned headings from 225 to 245. Both Inworld MP3s independently transcribed. The readback was the next pilot heard and logged.
+
+The briefing now opens without a radar preview. The live workspace has one radar and a full-width, scrollable communications feed. Recorded PTT in native Electron produced incremental controller captions before release. A verified Inworld weather request and readback used actual TTS word timings. SKY604's target changed to 245 degrees. The production build and 32 automated tests passed. Layout checks covered 1120×651 through 1920×1080.
